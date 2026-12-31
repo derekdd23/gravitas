@@ -1,0 +1,3 @@
+lucidmotors==1.5.0
+aiohttp==3.14.5
+tzdata

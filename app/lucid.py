@@ -1,0 +1,252 @@
+"""Read-only connection to Lucid's app API.
+
+Only these calls are ever made: Login, GetNewJWTToken (refresh), GetUserVehicles,
+GetOtaVersionHistory, GetDocumentInfo (release notes), GetChargingAccountInfo,
+GetCdrs (charging history) and GetEvents (Sentry). Nothing that wakes, unlocks,
+opens or changes the car.
+"""
+
+import os
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import grpc
+import lucidmotors
+from lucidmotors import LucidAPI, NotificationChannelType, Region
+from lucidmotors.gen import charging_service_pb2, login_session_pb2, sentry_service_pb2, vehicle_state_service_pb2
+
+LOGIN_RETRY = [15 * 60, 60 * 60, 6 * 3600]     # after a rejected password: wait, then try again
+NETWORK_RETRY = [60, 120, 300, 600, 900]
+
+
+class Lucid:
+    def __init__(self, data_dir):
+        self.username = os.environ.get("LUCID_USERNAME", "").strip()
+        self.password = os.environ.get("LUCID_PASSWORD", "")
+        self.region = Region((os.environ.get("LUCID_REGION", "us") or "us").strip().lower())
+        self.vin = os.environ.get("LUCID_VIN", "").strip().upper()
+        self.data_dir = data_dir
+        self.api = None
+        self.vehicle = None
+        self.state = "starting"       # starting | ok | no_password | login_failed | offline | throttled
+        self.message = ""
+        self.last_ok = None
+        self.problem_since = None
+        self.login_failures = 0
+        self.network_failures = 0
+        self.next_try = 0
+        self.ema_ids = []
+
+    # ---------------------------------------------------------------- session
+    def _device_id(self):
+        path = os.path.join(self.data_dir, "device-id.txt")
+        if os.path.exists(path):
+            return open(path).read().strip()
+        device_id = uuid.uuid4().hex[:12]
+        with open(path, "w") as f:
+            f.write(device_id)
+        return device_id
+
+    def _problem(self, state, message, retry_in):
+        self.state, self.message = state, message
+        self.problem_since = self.problem_since or time.time()
+        self.next_try = time.time() + retry_in
+        print(f"[lucid] {message} (next try in {int(retry_in / 60) or 1} min)", flush=True)
+
+    async def _close(self):
+        if self.api is not None:
+            try:
+                await self.api.close()
+            except Exception:
+                pass
+        self.api = None
+
+    async def login(self):
+        if not self.username or not self.password:
+            self._problem("no_password", "LUCID_USERNAME and LUCID_PASSWORD aren't set", 3600)
+            return False
+        await self._close()
+        api = LucidAPI(region=self.region)
+        device_id = self._device_id()
+        try:
+            reply = await api._login_service.Login(login_session_pb2.LoginRequest(
+                username=self.username, password=self.password,
+                notification_channel_type=NotificationChannelType.NOTIFICATION_CHANNEL_FIREBASE,
+                notification_device_token=device_id, os=login_session_pb2.Os.OS_IOS, locale="en_US",
+                client_name=f"python-lucidmotors/{lucidmotors.__version__}", device_id=device_id))
+        except grpc.aio.AioRpcError as exc:
+            await api.close()
+            if exc.code() == grpc.StatusCode.UNAUTHENTICATED:
+                wait = LOGIN_RETRY[min(self.login_failures, len(LOGIN_RETRY) - 1)]
+                self.login_failures += 1
+                self._problem("login_failed", "Lucid rejected the email or password", wait)
+            else:
+                self._net_problem(exc)
+            return False
+        except Exception as exc:
+            await api.close()
+            self._net_problem(exc)
+            return False
+        api._save_session(reply.session_info)
+        self.api = api
+        self.login_failures = 0
+        self.ema_ids = [e for e in [reply.user_profile.ema_id] if e]
+        print("[lucid] signed in", flush=True)
+        return True
+
+    def _net_problem(self, exc):
+        code = exc.code().name if isinstance(exc, grpc.aio.AioRpcError) else type(exc).__name__
+        if code == "RESOURCE_EXHAUSTED":
+            self._problem("throttled", "Lucid asked us to slow down", 600)
+            return
+        wait = NETWORK_RETRY[min(self.network_failures, len(NETWORK_RETRY) - 1)]
+        self.network_failures += 1
+        self._problem("offline", f"Can't reach Lucid ({code})", wait)
+
+    async def ensure(self):
+        if time.time() < self.next_try:
+            return False
+        if self.api is not None and self.api._token_expiry_time is not None:
+            left = self.api._token_expiry_time - datetime.now(timezone.utc)
+            if left > timedelta(minutes=10):
+                return True
+            try:
+                await self.api.authentication_refresh()
+                return True
+            except Exception as exc:
+                print(f"[lucid] token refresh failed ({type(exc).__name__}), signing in again", flush=True)
+        return await self.login()
+
+    def retry_now(self):
+        self.next_try = 0
+        self.login_failures = max(0, self.login_failures - 1)
+
+    # ---------------------------------------------------------------- reads
+    async def fetch(self):
+        """The car's latest data, or None (with self.state saying why)."""
+        if not await self.ensure():
+            return None
+        try:
+            reply = await self.api._login_service.GetUserVehicles(login_session_pb2.GetUserVehiclesRequest())
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() == grpc.StatusCode.UNAUTHENTICATED:
+                await self._close()     # session ended on Lucid's side; sign in again next time
+                self._problem("offline", "Lucid ended the session; signing in again", 30)
+            else:
+                self._net_problem(exc)
+            return None
+        except Exception as exc:
+            self._net_problem(exc)
+            return None
+        cars = list(reply.user_vehicle_data)
+        if not cars:
+            self._problem("offline", "No cars on this Lucid account", 3600)
+            return None
+        car = next((c for c in cars if self.vin and c.config.vin.upper() == self.vin), None)
+        if car is None:
+            gravity = [c for c in cars if "GRAVITY" in vehicle_state_service_pb2.Model.Name(c.config.model)] \
+                if hasattr(vehicle_state_service_pb2, "Model") else []
+            car = (gravity or cars)[0]
+        self.vehicle = car
+        self.state, self.message = "ok", ""
+        self.last_ok = time.time()
+        self.problem_since = None
+        self.network_failures = 0
+        if car.config.ema_id and car.config.ema_id not in self.ema_ids:
+            self.ema_ids.append(car.config.ema_id)
+        for acc in car.config.charging_accounts:
+            if acc.ema_id and acc.ema_id not in self.ema_ids:
+                self.ema_ids.append(acc.ema_id)
+        return car
+
+    async def _call(self, make):
+        if self.api is None or self.vehicle is None:
+            return None
+        try:
+            return await make()
+        except Exception as exc:
+            print(f"[lucid] extra read failed: {type(exc).__name__} {getattr(exc, 'details', lambda: '')()}", flush=True)
+            return None
+
+    async def software_history(self):
+        v = self.vehicle
+        reply = await self._call(lambda: self.api._vehicle_service.GetOtaVersionHistory(
+            vehicle_state_service_pb2.GetOtaVersionHistoryRequest(vin=v.config.vin, offset=0, limit=50)))
+        if reply is None:
+            return None
+        out = []
+        for item in reply.values:
+            when = None
+            try:
+                when = datetime.fromisoformat(item.updateTime[:26]).replace(tzinfo=timezone.utc).timestamp()
+            except (ValueError, AttributeError):
+                pass
+            out.append({"version": item.version, "ts": when})
+        return out
+
+    async def release_notes(self, version):
+        v = self.vehicle
+        if v is None:
+            return None
+        names = ["GTY_RELEASE_NOTES_POST", "RELEASE_NOTES_POST"]
+        enum = vehicle_state_service_pb2.GetDocumentInfoRequest.DESCRIPTOR.fields_by_name["document_type"].enum_type
+        for name in names:
+            value = enum.values_by_name.get("DOCUMENT_TYPE_" + name)
+            if value is None:
+                continue
+            reply = await self._call(lambda: self.api._vehicle_service.GetDocumentInfo(
+                vehicle_state_service_pb2.GetDocumentInfoRequest(
+                    vehicle_id=v.vehicle_id, vin=v.config.vin, version=version, document_type=value.number)))
+            if reply is not None and reply.url:
+                return {"url": reply.url, "description": reply.info.description}
+        return None
+
+    async def charging_accounts(self):
+        v = self.vehicle
+        reply = await self._call(lambda: self.api._charging_service.GetChargingAccountInfo(
+            charging_service_pb2.GetChargingAccountInfoRequest(vin=v.config.vin)))
+        if reply is None or not reply.HasField("charging_account"):
+            return None
+        acc = reply.charging_account
+        return {"payment_on_file": bool(acc.valid_payment_method)}
+
+    async def charging_history(self, limit=20):
+        """Lucid's records of public charging sessions (Electrify America and partners)."""
+        out = []
+        for ema_id in self.ema_ids:
+            reply = await self._call(lambda: self.api._charging_service.GetCdrs(
+                charging_service_pb2.GetCdrsRequest(ema_id=ema_id, offset=0, limit=limit)))
+            if reply is None:
+                continue
+            for cdr in reply.cdr:
+                loc = cdr.location
+                out.append({
+                    "id": cdr.id,
+                    "start": cdr.start_datetime.seconds or None,
+                    "stop": cdr.stop_datetime.seconds or None,
+                    "kwh": cdr.total_energy,
+                    "name": " · ".join(x for x in (loc.operator.name, loc.name or loc.city) if x),
+                })
+        return out
+
+    async def sentry_events(self, days=3):
+        v = self.vehicle
+        request = sentry_service_pb2.GetEventsRequest(vehicle_id=v.vehicle_id, offset=0, limit=20)
+        now = datetime.now(timezone.utc)
+        request.start_time_utc.FromDatetime(now - timedelta(days=days))
+        request.end_time_utc.FromDatetime(now)
+        reply = await self._call(lambda: self.api._sentry_service.GetEvents(request))
+        if reply is None:
+            return None
+        out = []
+        for event in reply.events:
+            photo = next((m.media_download_url for m in event.media_list if m.media_download_url), None)
+            out.append({
+                "id": event.event_id,
+                "ts": event.recorded_at.seconds if event.HasField("recorded_at") else None,
+                "type": sentry_service_pb2.EventType.Name(event.event_type).replace("EVENT_TYPE_", "").lower()
+                if hasattr(sentry_service_pb2, "EventType") else str(event.event_type),
+                "photo": photo,
+            })
+        return out

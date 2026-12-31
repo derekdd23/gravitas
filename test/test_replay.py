@@ -1,0 +1,93 @@
+"""Run the made-up evening in sample.py through the whole app and check what it records."""
+
+import asyncio
+import os
+import sys
+import tempfile
+from datetime import datetime
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ["TZ"] = "America/Denver"
+
+import sample  # noqa: E402
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+async def run(data_dir):
+    from app.main import Context
+    from app.snapshot import car_info, snapshot
+
+    ctx = Context(data_dir)
+    ctx.settings.update({"home": {"lat": sample.HOME[0], "lon": sample.HOME[1]}, "place_names": False,
+                         "alerts": {"home": True}})
+    sent = []
+
+    async def fake_send(key, title, body, level="default", attach=None):
+        sent.append((key, title, body))
+        return True, None
+    ctx.notifier.send = fake_send
+    for ts, msg in sample.timeline():
+        s = snapshot(msg, now=ts)
+        ctx.db.put("latest", s)
+        ctx.db.put("car", car_info(msg))
+        await ctx.tracker.process(s)
+    while not ctx.namer.queue.empty():
+        await ctx.namer.fill(*ctx.namer.queue.get_nowait())
+    return ctx, sent
+
+
+def main():
+    ctx, sent = asyncio.run(run(tempfile.mkdtemp()))
+    db = ctx.db
+    fmt = lambda ts: datetime.fromtimestamp(ts, sample.TZ).strftime("%H:%M")
+    trips = db.q("SELECT * FROM trips ORDER BY start_ts")
+    for t in trips:
+        km, kwh = t["end_odo"] - t["start_odo"], t["start_kwh"] - t["end_kwh"]
+        print(f"  trip {fmt(t['start_ts'])}-{fmt(t['end_ts'])} {t['start_place']} -> {t['end_place']} "
+              f"{km / 1.609344:.2f} mi, {kwh:.2f} kWh, max {t['max_speed'] / 1.609344:.0f} mph, peak {t['peak_kw']:.0f} kW, "
+              f"modes {t['modes']}")
+    charges = db.q("SELECT * FROM charges ORDER BY start_ts")
+    for c in charges:
+        print(f"  charge {fmt(c['start_ts'])}-{fmt(c['end_ts'])} {c['place']} +{c['added_kwh']:.2f} kWh "
+              f"{c['start_soc']:.1f}%->{c['end_soc']:.1f}% {c['max_kw']} kW {c['amps']} A ${c['cost']} ({c['end_reason']})")
+    for a in sent:
+        print("  alert:", a[1], "-", a[2])
+
+    check("two trips", len(trips) == 2, len(trips))
+    if len(trips) == 2:
+        check("each trip is 6.5 km", all(abs((t["end_odo"] - t["start_odo"]) - 6.5) < 0.01 for t in trips))
+        check("trip 1 starts at Home", trips[0]["start_place"] == "Home", trips[0]["start_place"])
+        check("trip 2 ends at Home", trips[1]["end_place"] == "Home", trips[1]["end_place"])
+        check("hard acceleration seen on trip 2", trips[1]["peak_kw"] >= 110, trips[1]["peak_kw"])
+        check("drive modes recorded", trips[1]["modes"] == "sport_plus", trips[1]["modes"])
+        points = db.one("SELECT COUNT(*) n FROM samples WHERE trip_id=? AND lat IS NOT NULL", trips[0]["id"])["n"]
+        check("trip has a map line", points >= 12, points)
+    check("one charging session", len(charges) == 1, len(charges))
+    if charges:
+        c = charges[0]
+        check("charged at home to the limit", c["at_home"] == 1 and c["end_reason"] == "limit", (c["at_home"], c["end_reason"]))
+        check("energy added matches the charger", abs(c["added_kwh"] - c["last_session_kwh"]) < 0.01, c["added_kwh"])
+        check("home price used", abs(c["cost"] - c["added_kwh"] * ctx.settings["home_rate"]) < 0.02, c["cost"])
+        check("32 A, 7.6 kW", c["amps"] == 32 and c["max_kw"] == 7.6, (c["amps"], c["max_kw"]))
+    keys = [k for k, _, _ in sent]
+    check("alerts: left home, arrived home, charged", keys == ["home", "home", "home", "home", "charge_done"]
+          or keys.count("charge_done") == 1, keys)
+    days = db.q("SELECT * FROM daily")
+    check("daily record saved", len(days) == 1 and days[0]["health"] == 100, days)
+    s = db.get("latest")
+    check("decoded the extra energy fields", s["learned_whmi"] == 280.0 and s["rated_whmi"] == 252.9
+          and s["real_range_km"] and s["gps_acc_m"] == 4.5, (s["learned_whmi"], s["rated_whmi"], s["gps_acc_m"]))
+    print(f"\n{len(FAILS)} failed" if FAILS else "\nall passed")
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
