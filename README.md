@@ -203,6 +203,42 @@ can't be read are ignored with a note in the log.
 - If more than one person can reach the page, turn on the page password: without it,
   anyone on your network can see where the car is and change the settings.
 
+## Watching Lucid's API for changes (for maintainers)
+
+Lucid's API is unofficial and can change without notice. Two things help keep up:
+
+- **Dependabot** opens a pull request whenever python-lucidmotors (or another dependency)
+  has a new version, and the tests run on it.
+- **The API watcher** (`apiwatch/`) is a separate small program in the same image. It signs
+  in with your Lucid account, makes the same read-only calls Gravitas makes, and keeps only
+  the *shape* of the replies (field numbers, names and types, never values). After a
+  learning week it reports fields python-lucidmotors doesn't know, fields Lucid starts or
+  stops sending, unknown enum values, type changes and calls that start failing, on its own
+  page and, with a GitHub token, as issues labelled `lucid-api`.
+
+Gravitas itself doesn't run the watcher. To run it next to Gravitas:
+
+```yaml
+services:
+  gravitas-apiwatch:
+    image: ghcr.io/derekdd23/gravitas:latest
+    container_name: gravitas-apiwatch
+    command: ["python", "-m", "apiwatch"]
+    restart: unless-stopped
+    ports:
+      - "8791:8790"
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    volumes:
+      - ./apiwatch-data:/data
+      - ./data:/gravitas:ro          # Gravitas's data folder, for its saved Lucid sign-in
+```
+
+Open `http://<that-computer>:8791` and paste a fine-grained GitHub token (only this
+repository, Issues: Read and write) to get issues. Optional variables: `LUCID_USERNAME`,
+`LUCID_PASSWORD` and `LUCID_REGION` (instead of Gravitas's saved sign-in), `GITHUB_TOKEN`,
+`GITHUB_REPO`, `CHECK_MINUTES` (10), `EXTRA_HOURS` (6), `LEARN_DAYS` (7), `GONE_HOURS` (24).
+
 ## Development
 
 ```
@@ -216,6 +252,7 @@ app/            the app: Python, aiohttp and SQLite, with a plain HTML and JavaS
   static/       index.html, app.js, app.css
 test/           made-up data only
   sample.py     an invented evening: a drive to a store and back, then a home charge
+apiwatch/       the API watcher (a separate program, see above)
 probe/          the script used to discover what Lucid's API returns
 ```
 
@@ -228,6 +265,7 @@ python test/test_lucid.py      # sign-in, refresh and wrong-password handling, a
 python test/test_replay.py     # the sample evening through the whole app
 python test/test_settings.py   # .env starting values, page changes, Reset, passwords kept apart and hashed
 python test/test_web.py        # signing in from the page, the page password, refusing other websites
+python test/test_apiwatch.py   # the API watcher: shapes without values, each kind of change, issues
 python probe/test_probe.py     # the probe, offline, with a check that nothing private leaks
 ```
 

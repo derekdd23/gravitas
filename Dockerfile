@@ -14,6 +14,8 @@ WORKDIR /opt/gravitas
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+# a maintainer's tool, run separately with: python -m apiwatch (see README)
+COPY apiwatch ./apiwatch
 
 VOLUME /data
 EXPOSE 8790

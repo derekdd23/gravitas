@@ -1,0 +1,18 @@
+# Opens a pull request when python-lucidmotors (or another dependency) has a new version.
+# The tests run on each pull request; nothing is merged until you merge it.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: daily
+    labels: [dependencies]
+    commit-message:
+      prefix: deps
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    commit-message:
+      prefix: ci

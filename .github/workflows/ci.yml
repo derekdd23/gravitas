@@ -13,12 +13,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pyflakes
-      - run: python -m pyflakes app test probe
+      - run: python -m pyflakes app apiwatch test probe
       - run: python test/test_rules.py
       - run: python test/test_lucid.py
       - run: python test/test_replay.py
       - run: python test/test_settings.py
       - run: python test/test_web.py
+      - run: python test/test_apiwatch.py
       - run: python probe/test_probe.py
 
   # After the tests pass on main, publish ghcr.io/<owner>/gravitas:latest for Intel/AMD and ARM.
