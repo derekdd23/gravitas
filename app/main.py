@@ -17,7 +17,7 @@ from .snapshot import car_info, snapshot
 from .tracker import Tracker
 from .web import make_app
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 
 class Context:
@@ -34,11 +34,12 @@ class Context:
         self.namer = Namer(self.db, self.settings, lambda: self.session)
         self.tracker = Tracker(self.db, self.settings, self.notifier.alert, self.namer.schedule)
         self.lucid = Lucid(data_dir, self.settings)
-        for call in CALLS:                       # the latest replies, for the Car page's raw view
+        for call in CALLS:                       # 1.2.0 kept the latest replies in the database; they're files now
             item = self.db.get("raw:" + call)
-            if item:
+            if item and call not in self.lucid.raw:
                 self.lucid.raw[call] = item
-        self.lucid.on_raw = lambda call, item: self.db.put("raw:" + call, item)
+                self.lucid._write(call + ".json", item)
+        self.db.run("DELETE FROM kv WHERE key LIKE 'raw:%'")
         self.wake = asyncio.Event()
         self.next_check = None
         self.version = VERSION

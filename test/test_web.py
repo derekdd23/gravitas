@@ -69,8 +69,9 @@ async def main():
         d = await (await client.get("/api/raw")).json()
         check("Raw data: the latest car reply", d["call"] == "GetUserVehicles" and d["data"]["user_vehicle_data"])
         check("Raw data never offers the sign-in reply", all(c["call"] != "Login" for c in d["calls"]))
-        stored = json.dumps(ctx.db.q("SELECT * FROM kv"))
-        check("sign-in tokens are never stored", "refresh_token" not in stored and "raw:Login" not in stored)
+        stored = json.dumps(ctx.db.q("SELECT * FROM kv")) + "".join(
+            open(os.path.join(folder, "raw", n)).read() for n in os.listdir(os.path.join(folder, "raw")))
+        check("sign-in tokens are never stored", "refresh_token" not in stored and "Login" not in os.listdir(os.path.join(folder, "raw")))
         r = await client.get("/api/raw?call=Login")
         check("asking for the sign-in reply is refused", r.status == 404, r.status)
         r = await client.get("/api/settings")

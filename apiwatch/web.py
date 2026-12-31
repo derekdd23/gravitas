@@ -69,8 +69,9 @@ def make_app(w):
     def page():
         st, now = w.watch.state, time.time()
         learning = w.watch.learning(now)
-        status = {"ok": ("good", "Signed in to Lucid"), "starting": ("warn", "Starting…"),
-                  "no_password": ("bad", "No Lucid sign-in")}.get(w.status, ("bad", "Problem reaching Lucid"))
+        status = {"ok": ("good", "Reading Gravitas's replies"), "starting": ("warn", "Starting…"),
+                  "waiting": ("warn", "Waiting for Gravitas"), "stale": ("warn", "Gravitas's replies are old"),
+                  "no_source": ("bad", "Can't find Gravitas's replies")}.get(w.status, ("bad", w.status))
         token_src = w.token_source()
         changes = list(reversed(st["changes"]))
         rows = []
@@ -102,10 +103,10 @@ def make_app(w):
 <span class="pill"><span class="dot {status[0]}"></span>{e(status[1])}</span></header>
 <section class="card"><div class="kv">
 <span>Last check</span><span>{e(when(w.last_check))} · next {e(when(w.next_check))} <form method="post" action="/check"><button>Check now</button></form></span>
-<span>Lucid sign-in</span><span>{e(w.account.source() or "none")}{(' · <span class="warn">' + e(w.message) + '</span>') if w.message else ''}</span>
+<span>Reads</span><span>The replies Gravitas saves (no Lucid sign-in of its own) · newest {e(when(w.last_reply))}{(' · <span class="warn">' + e(w.message) + '</span>') if w.message else ''}</span>
 <span>Learning</span><span>{learn_text}{' <form method="post" action="/learning/stop"><button>Stop learning now</button></form>' if learning and st.get('learn_until') else ''}</span>
 <span>Watching</span><span>{len(fields)} fields in {len(st['calls'])} calls ({unknown} not named by python-lucidmotors {e(w.library)})</span>
-<span>Checks</span><span>The car's data every {e(int(w.check_minutes))} min; software history, charging, Sentry and release notes every {e(int(w.extra_hours))} h</span>
+<span>Checks</span><span>Every new reply, looked for every {e(w.check_minutes if w.check_minutes < 1 else int(w.check_minutes))} min. Gravitas reads the car every 30 s to 3 min, and software history, charging and Sentry less often</span>
 </div></section>
 <section class="card"><h2>Changes</h2>{'<table><thead><tr><th>When</th><th>What</th><th>Call</th><th>Field</th><th>Type</th><th>Note</th><th>GitHub</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table>' if rows else '<p class="faint">No changes yet.</p>'}</section>
 <section class="card"><h2>GitHub issues</h2>

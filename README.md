@@ -192,8 +192,9 @@ can't be read are ignored with a note in the log.
   only by the app, and is never sent back to the browser. (A password in `.env` stays
   there.) Gravitas keeps its Lucid session in memory and never writes it to disk.
 - A page password set on the page is stored as a salted hash, not as the password.
-- The Car page keeps the latest reply of each read-only call so it can show the raw data. The sign-in
-  reply is never kept, because it holds your session tokens, and Sentry photo links are hidden.
+- The latest reply of each read-only call is kept in `raw/` in the data folder, for the Car page's
+  raw view (and the API watcher). The sign-in reply is never kept, because it holds your session
+  tokens, and the Car page hides Sentry photo links.
 - The page refuses changes that come from other websites open in your browser.
 - History is kept in `gravitas.db` (SQLite) in the data folder. Back up that folder to
   keep it, and keep the backup private, since `account.json` is in it too.
@@ -213,14 +214,14 @@ Lucid's API is unofficial and can change without notice. Two things help keep up
 
 - **Dependabot** opens a pull request whenever python-lucidmotors (or another dependency)
   has a new version, and the tests run on it.
-- **The API watcher** (`apiwatch/`) is a separate small program in the same image. It signs
-  in with your Lucid account, makes the same read-only calls Gravitas makes, and keeps only
-  the *shape* of the replies (field numbers, names and types, never values). After a
-  learning week it reports fields python-lucidmotors doesn't know, fields Lucid starts or
-  stops sending, unknown enum values, type changes and calls that start failing, on its own
-  page and, with a GitHub token, as issues labelled `lucid-api`.
+- **The API watcher** (`apiwatch/`) is a separate small program in the same image. It has no
+  Lucid sign-in of its own: it reads the latest reply of each read-only call that Gravitas
+  saves in `raw/` in its data folder, and keeps only the *shape* of the replies (field numbers,
+  names and types, never values). After a learning week it reports fields python-lucidmotors
+  doesn't know, fields Lucid starts or stops sending, unknown enum values, type changes and calls
+  that keep failing, on its own page and, with a GitHub token, as issues labelled `lucid-api`.
 
-Gravitas itself doesn't run the watcher. To run it next to Gravitas:
+Gravitas itself doesn't run the watcher. To run it next to Gravitas (1.3.0 or newer):
 
 ```yaml
 services:
@@ -235,13 +236,12 @@ services:
       - com.centurylinklabs.watchtower.enable=true
     volumes:
       - ./apiwatch-data:/data
-      - ./data:/gravitas:ro          # Gravitas's data folder, for its saved Lucid sign-in
+      - ./data:/gravitas:ro          # Gravitas's data folder, read-only: the watcher reads raw/ there
 ```
 
 Open `http://<that-computer>:8791` and paste a fine-grained GitHub token (only this
-repository, Issues: Read and write) to get issues. Optional variables: `LUCID_USERNAME`,
-`LUCID_PASSWORD` and `LUCID_REGION` (instead of Gravitas's saved sign-in), `GITHUB_TOKEN`,
-`GITHUB_REPO`, `CHECK_MINUTES` (10), `EXTRA_HOURS` (6), `LEARN_DAYS` (7), `GONE_HOURS` (24).
+repository, Issues: Read and write) to get issues. Optional variables: `GITHUB_TOKEN`,
+`GITHUB_REPO`, `CHECK_MINUTES` (1), `LEARN_DAYS` (7), `GONE_HOURS` (24).
 
 ## Development
 
@@ -271,7 +271,7 @@ python test/test_replay.py     # the sample evening through the whole app
 python test/test_settings.py   # .env starting values, page changes, Reset, passwords kept apart and hashed
 python test/test_web.py        # signing in from the page, the page password, refusing other websites
 python test/test_fields.py     # the Car page: every field labelled, unknown fields decoded, no secrets in raw
-python test/test_apiwatch.py   # the API watcher: shapes without values, each kind of change, issues
+python test/test_apiwatch.py   # the API watcher: shapes without values, each kind of change, issues, no sign-in
 python probe/test_probe.py     # the probe, offline, with a check that nothing private leaks
 ```
 

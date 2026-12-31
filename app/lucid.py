@@ -7,6 +7,7 @@ opens or changes the car.
 """
 
 import asyncio
+import json
 import os
 import time
 import uuid
@@ -38,19 +39,55 @@ class Lucid:
         self.network_failures = 0
         self.next_try = 0
         self.ema_ids = []
-        self.raw = {}               # call -> {"ts", "b64"}: the latest reply of each read-only call (never the sign-in)
-        self.on_raw = None
+        # The latest reply of each read-only call (never the sign-in), kept in raw/ in the data folder:
+        # the Car page shows them, and the API watcher reads them instead of signing in itself.
+        self.raw_dir = os.path.join(data_dir, "raw")
+        self.raw = {}               # call -> {"ts", "b64"}
+        self.errors = {}            # call -> {"code", "ts", "streak"} for calls that failed since their last success
+        self._load_raw()
+
+    def _load_raw(self):
+        try:
+            names = os.listdir(self.raw_dir)
+        except OSError:
+            return
+        for name in names:
+            try:
+                with open(os.path.join(self.raw_dir, name)) as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if name == "errors.json":
+                self.errors = data or {}
+            elif name.endswith(".json"):
+                self.raw[name[:-5]] = data
+
+    def _write(self, name, data):
+        try:
+            os.makedirs(self.raw_dir, exist_ok=True)
+            tmp = os.path.join(self.raw_dir, name + ".tmp")
+            with open(tmp, "w") as f:
+                json.dump(data, f)
+            os.replace(tmp, os.path.join(self.raw_dir, name))
+        except OSError as exc:
+            print(f"[lucid] couldn't save {name}: {type(exc).__name__}", flush=True)
 
     def _keep(self, call, reply):
         if reply is None:
             return
         item = {"ts": time.time(), "b64": keep(reply)}
         self.raw[call] = item
-        if self.on_raw:
-            try:
-                self.on_raw(call, item)
-            except Exception as exc:
-                print(f"[lucid] couldn't save the latest {call} reply: {type(exc).__name__}", flush=True)
+        self._write(call + ".json", item)
+        if self.errors.pop(call, None) is not None:
+            self._write("errors.json", self.errors)
+
+    def _failed(self, call, exc):
+        code = exc.code().name if isinstance(exc, grpc.aio.AioRpcError) else type(exc).__name__
+        if code == "INTERNAL" and "serializ" in (getattr(exc, "details", lambda: "")() or "").lower():
+            code = "DECODE"
+        e = self.errors.get(call) or {"streak": 0}
+        self.errors[call] = {"code": code, "ts": time.time(), "streak": e["streak"] + 1}
+        self._write("errors.json", self.errors)
 
     @property
     def username(self):
@@ -114,7 +151,11 @@ class Lucid:
         self.login_failures = 0
         self.next_try = 0
         self.ema_ids = [e for e in [reply.user_profile.ema_id] if e]
-        print("[lucid] signed in", flush=True)
+        print(f"[lucid] signed in (session good for {self._session_minutes()} min)", flush=True)
+
+    def _session_minutes(self):
+        expiry = getattr(self.api, "_token_expiry_time", None)
+        return int((expiry - datetime.now(timezone.utc)).total_seconds() / 60) if expiry else "?"
 
     async def login(self):
         if not self.username or not self.password:
@@ -180,9 +221,12 @@ class Lucid:
                 return True
             try:
                 await self.api.authentication_refresh()
+                print(f"[lucid] session renewed (good for {self._session_minutes()} min)", flush=True)
                 return True
             except Exception as exc:
-                print(f"[lucid] token refresh failed ({type(exc).__name__}), signing in again", flush=True)
+                code, details = (exc.args + (None, None))[:2] if exc.args else (None, None)
+                code = getattr(code, "name", code) or type(exc).__name__
+                print(f"[lucid] session renewal failed ({code}: {str(details or '')[:120]}), signing in again", flush=True)
         return await self.login()
 
     def retry_now(self):
@@ -203,6 +247,7 @@ class Lucid:
         try:
             reply = await self.api._login_service.GetUserVehicles(login_session_pb2.GetUserVehiclesRequest())
         except grpc.aio.AioRpcError as exc:
+            self._failed("GetUserVehicles", exc)
             if exc.code() == grpc.StatusCode.UNAUTHENTICATED:
                 await self._close()     # session ended on Lucid's side; sign in again next time
                 self._problem("offline", "Lucid ended the session; signing in again", 30)
@@ -210,6 +255,7 @@ class Lucid:
                 self._net_problem(exc)
             return None
         except Exception as exc:
+            self._failed("GetUserVehicles", exc)
             self._net_problem(exc)
             return None
         self._keep("GetUserVehicles", reply)
@@ -234,18 +280,19 @@ class Lucid:
                 self.ema_ids.append(acc.ema_id)
         return car
 
-    async def _call(self, make):
+    async def _call(self, name, make):
         if self.api is None or self.vehicle is None:
             return None
         try:
             return await make()
         except Exception as exc:
-            print(f"[lucid] extra read failed: {type(exc).__name__} {getattr(exc, 'details', lambda: '')()}", flush=True)
+            self._failed(name, exc)
+            print(f"[lucid] {name} failed: {type(exc).__name__} {getattr(exc, 'details', lambda: '')()}", flush=True)
             return None
 
     async def software_history(self):
         v = self.vehicle
-        reply = await self._call(lambda: self.api._vehicle_service.GetOtaVersionHistory(
+        reply = await self._call("GetOtaVersionHistory", lambda: self.api._vehicle_service.GetOtaVersionHistory(
             vehicle_state_service_pb2.GetOtaVersionHistoryRequest(vin=v.config.vin, offset=0, limit=50)))
         if reply is None:
             return None
@@ -270,7 +317,7 @@ class Lucid:
             value = enum.values_by_name.get("DOCUMENT_TYPE_" + name)
             if value is None:
                 continue
-            reply = await self._call(lambda: self.api._vehicle_service.GetDocumentInfo(
+            reply = await self._call("GetDocumentInfo", lambda: self.api._vehicle_service.GetDocumentInfo(
                 vehicle_state_service_pb2.GetDocumentInfoRequest(
                     vehicle_id=v.vehicle_id, vin=v.config.vin, version=version, document_type=value.number)))
             if reply is not None and reply.url:
@@ -280,7 +327,7 @@ class Lucid:
 
     async def charging_accounts(self):
         v = self.vehicle
-        reply = await self._call(lambda: self.api._charging_service.GetChargingAccountInfo(
+        reply = await self._call("GetChargingAccountInfo", lambda: self.api._charging_service.GetChargingAccountInfo(
             charging_service_pb2.GetChargingAccountInfoRequest(vin=v.config.vin)))
         self._keep("GetChargingAccountInfo", reply)
         if reply is None or not reply.HasField("charging_account"):
@@ -292,7 +339,7 @@ class Lucid:
         """Lucid's records of public charging sessions (Electrify America and partners)."""
         out = []
         for ema_id in self.ema_ids:
-            reply = await self._call(lambda: self.api._charging_service.GetCdrs(
+            reply = await self._call("GetCdrs", lambda: self.api._charging_service.GetCdrs(
                 charging_service_pb2.GetCdrsRequest(ema_id=ema_id, offset=0, limit=limit)))
             if reply is None:
                 continue
@@ -314,7 +361,7 @@ class Lucid:
         now = datetime.now(timezone.utc)
         request.start_time_utc.FromDatetime(now - timedelta(days=days))
         request.end_time_utc.FromDatetime(now)
-        reply = await self._call(lambda: self.api._sentry_service.GetEvents(request))
+        reply = await self._call("GetEvents", lambda: self.api._sentry_service.GetEvents(request))
         if reply is None:
             return None
         self._keep("GetEvents", reply)

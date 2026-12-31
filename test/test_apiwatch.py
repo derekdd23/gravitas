@@ -9,7 +9,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-for name in ("LUCID_USERNAME", "LUCID_PASSWORD", "GITHUB_TOKEN"):
+for name in ("LUCID_USERNAME", "LUCID_PASSWORD", "GITHUB_TOKEN", "GRAVITAS_DATA"):
     os.environ.pop(name, None)
 
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
@@ -143,11 +143,33 @@ check("issue holds no values", not any(p in title + body for p in PRIVATE))
 
 # ---------------------------------------------------------------- the watcher, end to end
 async def end_to_end():
-    folder = tempfile.mkdtemp()
-    gravitas = tempfile.mkdtemp()
+    import grpc
+    from app.db import DB
+    from app.lucid import Lucid
+    from app.settings import Secrets, Settings
+
+    folder, gravitas = tempfile.mkdtemp(), tempfile.mkdtemp()
     os.environ["GRAVITAS_DATA"] = gravitas
     os.environ["LEARN_DAYS"] = "7"
     watcher = Watcher(folder)
+    watcher.check()
+    check("no Gravitas data yet: says so", watcher.status == "no_source" and "/gravitas" in watcher.message)
+
+    # Gravitas signs in and saves its replies
+    settings = Settings(DB(os.path.join(gravitas, "t.db")), environ={"LUCID_USERNAME": "a@b.c", "LUCID_PASSWORD": "pw"},
+                        secrets_store=Secrets(os.path.join(gravitas, "account.json")))
+    lucid = Lucid(gravitas, settings)
+    await lucid.fetch()
+    await lucid.software_history()
+    await lucid.charging_accounts()
+    await lucid.charging_history()
+    await lucid.sentry_events()
+    await lucid.release_notes("3.7.3")
+    saved = sorted(os.listdir(os.path.join(gravitas, "raw")))
+    check("Gravitas saves the latest reply of each call, never the sign-in", "GetUserVehicles.json" in saved
+          and "Login.json" not in saved and not any("refresh_token" in open(os.path.join(gravitas, "raw", n)).read()
+                                                    for n in saved), saved)
+
     posted = []
 
     async def fake_post(title, body):
@@ -155,32 +177,36 @@ async def end_to_end():
         return f"https://github.com/example/gravitas/issues/{len(posted)}", None
 
     watcher.post_issue = fake_post
-    await watcher.check()
-    check("no sign-in yet: waits and says so", watcher.status == "no_password" and "Settings" in watcher.message)
-    with open(os.path.join(gravitas, "account.json"), "w") as fh:
-        fh.write('{"lucid_username": "a@b.c", "lucid_password": "pw"}')
-    await watcher.check()
+    logins = test_lucid.CALLS.count("Login")
+    watcher.check()
     calls = set(watcher.watch.state["calls"])
-    check("uses Gravitas's saved sign-in and checks every read-only call",
-          {"Login", "GetUserVehicles", "GetOtaVersionHistory", "GetChargingAccountInfo", "GetCdrs", "GetEvents",
-           "GetDocumentInfo"} <= calls, calls)
-    check("only read-only calls were made", set(test_lucid.CALLS) <= {
-        "Login", "GetUserVehicles", "GetNewJWTToken", "GetOtaVersionHistory", "GetDocumentInfo", "GetEvents",
-        "GetChargingAccountInfo", "GetCdrs"}, set(test_lucid.CALLS))
+    check("the watcher reads every saved reply", calls == {"GetUserVehicles", "GetOtaVersionHistory", "GetChargingAccountInfo",
+                                                           "GetCdrs", "GetEvents", "GetDocumentInfo"}, calls)
+    check("the watcher never signs in to Lucid", test_lucid.CALLS.count("Login") == logins and watcher.status == "ok",
+          watcher.status)
+    before = watcher.watch.state["calls"]["GetUserVehicles"]["ok"]
+    watcher.check()
+    check("the same reply isn't counted twice", watcher.watch.state["calls"]["GetUserVehicles"]["ok"] == before)
+
     watcher.watch.stop_learning()
     test_lucid.CAR = car_with(NEW_STATE)
-    await watcher.check()
+    await lucid.fetch()
+    watcher.check()
     await watcher.post_pending()
     check("without a token nothing is posted", not posted)
     watcher.secrets.set("github_token", "test-token")
     await watcher.post_pending()
-    check("with a token the change becomes an issue", len(posted) == 1 and watcher.watch.state["changes"][-1]["issue"],
-          posted)
+    check("with a token the change becomes an issue", len(posted) == 1 and watcher.watch.state["changes"][-1]["issue"], posted)
     check("posted issue holds no values", posted and not any(p in posted[0][0] + posted[0][1] for p in PRIVATE))
     await watcher.post_pending()
     check("an issue is posted once", len(posted) == 1)
-    with open(os.path.join(folder, "secrets.json")) as fh:
-        check("token kept in the watcher's data folder", "test-token" in fh.read())
+
+    # a call that keeps failing in Gravitas
+    for _ in range(3):
+        time.sleep(0.01)
+        lucid._failed("GetCdrs", test_lucid.RpcError(grpc.StatusCode.UNIMPLEMENTED))
+        watcher.check()
+    check("a call that keeps failing is a change", any("call_failing" in c["groups"] for c in watcher.watch.state["changes"]))
 
     client = TestClient(TestServer(make_app(watcher)))
     await client.start_server()
@@ -195,7 +221,7 @@ async def end_to_end():
         check("Check now works from the page", r.status == 303)
     finally:
         await client.close()
-        await watcher.lucid._close()
+        await lucid._close()
         test_lucid.CAR = BASE
 
 
