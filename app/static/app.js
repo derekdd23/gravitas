@@ -698,6 +698,7 @@ function carStatus(d) {
         .map(f => f.path.split('inactive_reason_')[1].replace(/_/g, ' ').replace('uod', 'someone left inside').replace('veh occupied', 'someone in the car').replace('creature cmft mode', 'Keep Climate').replace('ota', 'software update').replace('soc', 'battery'));
       if (why.length) extra.push(['Sentry paused because', esc(why.join(', '))]);
     }
+    if (sec === 'Car warnings' && !rows.length) extra.push(['Warnings', '<span class="good">None</span>']);
     if (!rows.length && !extra.length && !quiet.length) return '';
     const unknown = all.filter(f => f.unknown && !f.decoded && f.reported).length;
     return `<section class="card"><div class="cardhead"><h2>${esc(sec)}</h2><button class="link small" data-act="car-section" data-section="${esc(sec)}">All ${all.length} fields</button></div>

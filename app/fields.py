@@ -100,7 +100,7 @@ _add([("state.body.door_locks", "Locks", None), ("state.body.front_left_door", "
       ("state.body.rear_cargo", "Liftgate", None), ("state.body.window_position.left_front", "Front left window", None),
       ("state.body.window_position.right_front", "Front right window", None),
       ("state.body.window_position.left_rear", "Rear left window", None),
-      ("state.body.window_position.right_rear", "Rear right window", None), ("state.body.all_windows_position", "Windows", None),
+      ("state.body.window_position.right_rear", "Rear right window", None), ("state.body.all_windows_position", "All windows", None),
       ("state.body.ride_height_status", "Ride height", None), ("state.body.air_suspension_level_status", "Air suspension", None),
       ("state.body.front_left_mirror_fold_state", "Left mirror", None),
       ("state.body.front_right_mirror_fold_state", "Right mirror", None), ("state.body.walkaway_lock", "Walk-away lock", None),
@@ -133,7 +133,7 @@ _add([("state.chassis.software_version", "Installed version", None),
       ("state.software_update.install_duration_minutes", "Install takes", "min")])
 _add([("state.cloud_connection", "Connected to Lucid", None), ("state.last_updated_ms", "Car last reported", "time"),
       ("state.tcu_internet.lte_status", "Mobile data", None), ("state.tcu_internet.lte_type", "Mobile network", None),
-      ("state.tcu_internet.lte_rssi", "Mobile signal", "dbm"), ("state.tcu_internet.wifi_status", "Wi-Fi", None),
+      ("state.tcu_internet.lte_rssi", "Mobile signal (modem scale, 31 is best)", None), ("state.tcu_internet.wifi_status", "Wi-Fi", None),
       ("state.tcu_internet.wifi_rssi", "Wi-Fi signal", "dbm"), ("state.tcu", "Modem", None),
       ("state.low_power_mode_status", "Low power mode", None)])
 _add([("state.gps.location.latitude", "Latitude", "deg"), ("state.gps.location.longitude", "Longitude", "deg"),
@@ -243,6 +243,10 @@ def _entry(path, value, kind, reported, unknown=False, text=None):
                                      _humanize(base.rsplit(".", 1)[-1].replace("[]", "")))
     if unit is None:
         unit = _unit_guess(base, kind)
+    if reported and kind == "number" and value in (65535, 4294967295, 18446744073709551615):
+        reported = False                                  # Lucid's "no value" placeholder
+    if reported and kind == "text" and value in ("0.0.0", "0"):
+        reported = False
     if text and kind == "enum":
         low, lab = text.lower(), label.lower()
         if low.startswith(lab + " ") and len(text) > len(label) + 1:          # "Sentry USB drive connected"

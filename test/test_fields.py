@@ -39,6 +39,10 @@ check("personal fields are marked", by["config.vin"]["personal"] and by["state.g
 check("Status-page fields come first in each section",
       [f["label"] for f in fields if f["section"] == "Battery"][:2] == ["Charge", "Range"])
 
+from app.fields import _entry  # noqa: E402
+check("Lucid's 65535 placeholder isn't a value", not _entry("state.charging.session_minutes_remaining", 65535, "number", True)["reported"])
+check("version 0.0.0 means none", not _entry("state.software_update.version_available", "0.0.0", "text", True)["reported"])
+
 raw = to_raw(car)
 check("raw has names, enum names and unknown fields", raw["state"]["power"].startswith("POWER_STATE_")
       and "#31" in raw["state"] and "#2" in raw["state"]["#31"])
