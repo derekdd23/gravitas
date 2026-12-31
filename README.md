@@ -83,9 +83,9 @@ services:
     container_name: watchtower
     restart: unless-stopped
     environment:
-      TZ: America/New_York
+      TZ: America/New_York            # your time zone
       WATCHTOWER_LABEL_ENABLE: "true"
-      WATCHTOWER_SCHEDULE: "0 4 * * *"
+      WATCHTOWER_SCHEDULE: "0 0 4 * * *"   # 4:00 every day (six fields: seconds first)
       WATCHTOWER_CLEANUP: "true"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
