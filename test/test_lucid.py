@@ -14,6 +14,7 @@ import grpc  # noqa: E402
 from lucidmotors.gen import login_session_pb2, vehicle_state_service_pb2, sentry_service_pb2, charging_service_pb2  # noqa: E402
 
 import app.lucid as lucid_mod  # noqa: E402
+from app.lucid import RENEW_BEFORE  # noqa: E402
 import sample  # noqa: E402
 from app.db import DB  # noqa: E402
 from app.settings import Secrets, Settings  # noqa: E402
@@ -141,9 +142,35 @@ async def main():
     check("signs in and reads the car", car is not None and c.state == "ok" and CALLS[:2] == ["Login", "GetUserVehicles"], CALLS)
     await c.fetch()
     check("reuses the session", CALLS.count("Login") == 1, CALLS)
-    c.api._token_expiry_time = datetime.now(timezone.utc) + timedelta(minutes=5)
+    c.api._token_expiry_time = datetime.now(timezone.utc) + timedelta(minutes=4)
     await c.fetch()
-    check("refreshes the token before it runs out", "GetNewJWTToken" in CALLS and CALLS.count("Login") == 1, CALLS)
+    check("doesn't renew a session that still has minutes left", "GetNewJWTToken" not in CALLS, CALLS)
+    c.api._token_expiry_time = datetime.now(timezone.utc) + timedelta(seconds=60)
+    await c.fetch()
+    check("renews the session in its last minute and a half", "GetNewJWTToken" in CALLS and CALLS.count("Login") == 1, CALLS)
+    c.api._token_expiry_time = datetime.now(timezone.utc) + timedelta(seconds=30)
+    before = CALLS.count("GetNewJWTToken")
+    await c.keep_alive()
+    check("keep-alive renews without reading the car", CALLS.count("GetNewJWTToken") == before + 1
+          and CALLS[-1] == "GetNewJWTToken", CALLS[-3:])
+    c.api._token_expiry_time = datetime.now(timezone.utc) + timedelta(minutes=4)
+    before = CALLS.count("GetNewJWTToken")
+    await c.keep_alive()
+    check("keep-alive does nothing when it's not due", CALLS.count("GetNewJWTToken") == before)
+
+    # waiting for the next check renews on the way
+    import app.main as main_mod
+
+    class Ctx:
+        lucid = c
+        wake = asyncio.Event()
+
+    c.api._token_expiry_time = datetime.now(timezone.utc) + timedelta(seconds=RENEW_BEFORE + 1)
+    before = CALLS.count("GetNewJWTToken")
+    t0 = time.time()
+    await main_mod.rest(Ctx, 2.5)
+    check("a long wait renews the session in time", CALLS.count("GetNewJWTToken") == before + 1 and time.time() - t0 >= 2.4,
+          (CALLS.count("GetNewJWTToken") - before, round(time.time() - t0, 1)))
     hist = await c.software_history()
     check("software history", hist and hist[0]["version"] == "3.7.3" and hist[0]["ts"], hist)
     notes = await c.release_notes("3.7.3")

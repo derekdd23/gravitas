@@ -22,6 +22,7 @@ from lucidmotors.gen import charging_service_pb2, login_session_pb2, sentry_serv
 
 LOGIN_RETRY = [15 * 60, 60 * 60, 6 * 3600]     # after a rejected password: wait, then try again
 NETWORK_RETRY = [60, 120, 300, 600, 900]
+RENEW_BEFORE = 90       # seconds: Lucid's sessions last about 5 minutes, so renew in the last minute and a half
 
 
 class Lucid:
@@ -42,6 +43,7 @@ class Lucid:
         # The latest reply of each read-only call (never the sign-in), kept in raw/ in the data folder:
         # the Car page shows them, and the API watcher reads them instead of signing in itself.
         self.raw_dir = os.path.join(data_dir, "raw")
+        self.renewals = 0
         self.raw = {}               # call -> {"ts", "b64"}
         self.errors = {}            # call -> {"code", "ts", "streak"} for calls that failed since their last success
         self._load_raw()
@@ -217,17 +219,29 @@ class Lucid:
             return False
         if self.api is not None and self.api._token_expiry_time is not None:
             left = self.api._token_expiry_time - datetime.now(timezone.utc)
-            if left > timedelta(minutes=10):
+            if left > timedelta(seconds=RENEW_BEFORE):
                 return True
             try:
                 await self.api.authentication_refresh()
-                print(f"[lucid] session renewed (good for {self._session_minutes()} min)", flush=True)
+                self.renewals += 1
                 return True
             except Exception as exc:
                 code, details = (exc.args + (None, None))[:2] if exc.args else (None, None)
                 code = getattr(code, "name", code) or type(exc).__name__
                 print(f"[lucid] session renewal failed ({code}: {str(details or '')[:120]}), signing in again", flush=True)
         return await self.login()
+
+    def renew_at(self):
+        """When the session should be renewed (a Unix time), or None when there's no session."""
+        expiry = getattr(self.api, "_token_expiry_time", None) if self.api is not None else None
+        return expiry.timestamp() - RENEW_BEFORE if expiry else None
+
+    async def keep_alive(self):
+        """Renew the session in time, even when the next check of the car is later than the session lasts."""
+        async with self.lock:
+            due = self.renew_at()
+            if due is not None and time.time() >= due and self.state != "no_password":
+                await self.ensure()
 
     def retry_now(self):
         self.next_try = 0

@@ -132,11 +132,27 @@ async def poll_loop(ctx):
         if ctx.lucid.state != "ok":
             interval = max(interval, int(ctx.lucid.next_try - time.time()))
         ctx.next_check = time.time() + interval
-        try:
-            await asyncio.wait_for(ctx.wake.wait(), timeout=interval)
-        except asyncio.TimeoutError:
-            pass
+        await rest(ctx, interval)
         ctx.wake.clear()
+
+
+async def rest(ctx, seconds):
+    """Wait until the next check (or a "check now"), renewing the Lucid session in time on the way."""
+    deadline = time.time() + seconds
+    gave_up = False
+    while True:
+        now = time.time()
+        renew = None if gave_up else ctx.lucid.renew_at()
+        until = deadline if renew is None or renew >= deadline else max(renew, now + 1)
+        try:
+            await asyncio.wait_for(ctx.wake.wait(), timeout=max(0.0, until - now))
+            return
+        except asyncio.TimeoutError:
+            if until >= deadline:
+                return
+            await ctx.lucid.keep_alive()
+            if ctx.lucid.renew_at() == renew:      # couldn't renew: leave it to the next check
+                gave_up = True
 
 
 async def main():
