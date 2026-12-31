@@ -19,8 +19,8 @@ It is **read-only**: it never unlocks, wakes, opens or changes anything on the c
 | **Trips** | Every drive is recorded automatically, with a map, speed and power charts, energy used, efficiency and cost |
 | **Charging** | Every session, with energy added, power curve, cost, home versus public, and your charging accounts |
 | **Health & trends** | Battery health, efficiency by day and month, tire pressures over 30 days, software updates and release notes |
-| **Alerts** | Phone alerts through [ntfy](https://ntfy.sh), 13 kinds, each can be switched on or off |
-| **Settings** | Electricity prices (including a night rate), home location, place names, units, how often to check |
+| **Alerts** | Phone alerts through [ntfy](https://ntfy.sh), 13 kinds, each can be switched on or off, with the numbers (battery %, reminder time, minutes, tire pressure) editable right in the list |
+| **Settings** | Your Lucid sign-in, electricity prices (including a night rate), home location, place names, units, time zone, map style, a password for the page, how often to check. Everything can be changed here |
 
 Alerts include charging finished or stopped early, low battery, not plugged in at night,
 left unlocked or open, a low tire, alarm or Sentry triggered, someone left in the car,
@@ -40,18 +40,19 @@ with [Docker](https://docs.docker.com/get-docker/).
 ```sh
 git clone https://github.com/derekdd23/gravitas.git
 cd gravitas
-cp .env.example .env      # then open .env and type your Lucid email and password
+cp .env.example .env      # optional: everything in it can be set on the page instead
 docker compose up -d
 ```
 
-Open `http://<that-computer>:8790`. A ready-made image for Intel/AMD and ARM
+Open `http://<that-computer>:8790` and sign in on the Settings page with the email and
+password you use for the Lucid app. A ready-made image for Intel/AMD and ARM
 (`ghcr.io/derekdd23/gravitas:latest`) is published after every change, so nothing is
 built on your machine.
 
 ### With Dockge, Portainer or another compose manager
 
-Create a stack, paste this in, and put your settings (copy them from `.env.example`)
-in the stack's `.env` box:
+Create a stack and paste this in. You can leave the stack's `.env` box empty and set
+everything on the Gravitas page, or copy starting values from `.env.example` into it:
 
 ```yaml
 services:
@@ -61,7 +62,9 @@ services:
     restart: unless-stopped
     ports:
       - "8790:8790"
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     labels:
       - com.centurylinklabs.watchtower.enable=true
     volumes:
@@ -99,35 +102,40 @@ Python 3.12 or newer:
 
 ```sh
 pip install -r requirements.txt
-cp .env.example .env      # then fill it in
-DATA_DIR=./data python -m app.main
+DATA_DIR=./data python -m app.main      # reads ./.env too, if there is one
 ```
 
 To build the image yourself: `docker build -t gravitas .`
 
 ### First steps in the app
 
-1. While the car is parked at home, click **Car is at home: use this spot** on the
+1. In **Settings › Lucid account**, sign in with your Lucid app email and password.
+2. In **Settings › Password for this page**, turn on a password if anyone else can reach
+   your network.
+3. While the car is parked at home, click **Car is at home: use this spot** on the
    Overview, so trips and charging can say "Home" and use your home electricity price.
-2. Set your electricity price per kWh, either `ELECTRICITY_PRICE` in `.env` or on the Settings page.
-3. In **Alerts**, follow the three steps to get alerts on your phone.
+4. Set your electricity price per kWh in Settings.
+5. In **Alerts**, follow the three steps to get alerts on your phone.
 
 ## Settings
 
-Every setting is a variable in your `.env` file (see [`.env.example`](.env.example)).
-Anything you set there wins over the web page and shows greyed out in Settings. Anything
-you leave out can be changed on the page. Restart Gravitas after editing `.env`.
+Everything can be changed on the web page, including your Lucid sign-in and the page
+password. If you'd rather keep settings in a file, every setting also has a variable for
+your `.env` file (see [`.env.example`](.env.example)). Those are **starting values**:
+anything you change on the page wins, and **Reset** next to a changed setting goes back to
+the `.env` value. Restart Gravitas after editing `.env`.
 
 **Lucid and the computer**
 
 | Variable | Default | What it's for |
 |---|---|---|
-| `LUCID_USERNAME`, `LUCID_PASSWORD` | (required) | Your Lucid app sign-in |
+| `LUCID_USERNAME`, `LUCID_PASSWORD` | | Your Lucid app sign-in (or sign in on the page) |
 | `LUCID_REGION` | `us` | `us`, `eu`, `sa` or `me` |
 | `LUCID_VIN` | | Pick a car if your account has more than one |
 | `TZ` | `UTC` | Your time zone, for example `America/Los_Angeles` |
-| `WEB_PORT`, `DATA_PATH` | `8790`, `./data` | Port and data folder (used by `docker-compose.yml`) |
+| `WEB_PORT`, `DATA_PATH` | `8790`, `./data` | Port and data folder (used by `docker-compose.yml`; these two can't be changed on the page) |
 | `WEB_PASSWORD`, `WEB_USERNAME` | none, `gravitas` | Ask for a password before showing the page |
+| `RESET_WEB_PASSWORD` | | Set to `yes` and restart to remove a page password you forgot, then take it out |
 | `MAP_TILE_URL`, `MAP_ATTRIBUTION` | CARTO dark | A different map style |
 
 **Electricity and money**
@@ -178,10 +186,13 @@ can't be read are ignored with a note in the log.
 
 ## Your data and privacy
 
-- Your Lucid password stays in your `.env` file. Gravitas signs in once at startup,
-  keeps the session in memory, and never writes the session to disk.
+- A Lucid password typed on the page is kept in `account.json` in the data folder, readable
+  only by the app, and is never sent back to the browser. (A password in `.env` stays
+  there.) Gravitas keeps its Lucid session in memory and never writes it to disk.
+- A page password set on the page is stored as a salted hash, not as the password.
+- The page refuses changes that come from other websites open in your browser.
 - History is kept in `gravitas.db` (SQLite) in the data folder. Back up that folder to
-  keep it.
+  keep it, and keep the backup private, since `account.json` is in it too.
 - What leaves your network:
   - Lucid's servers, which the Lucid app also uses.
   - ntfy, only if you set up alerts. You can use your own ntfy server.
@@ -189,7 +200,8 @@ can't be read are ignored with a note in the log.
     You can turn this off in Settings.
   - The browser loads the map tiles (CARTO), fonts (Google Fonts) and the map library
     (jsDelivr).
-- If more than one person can reach the page, set `WEB_PASSWORD`.
+- If more than one person can reach the page, turn on the page password: without it,
+  anyone on your network can see where the car is and change the settings.
 
 ## Development
 
@@ -214,7 +226,8 @@ pip install -r requirements.txt
 python test/test_rules.py      # every trip, charging and alert rule
 python test/test_lucid.py      # sign-in, refresh and wrong-password handling, against a fake API
 python test/test_replay.py     # the sample evening through the whole app
-python test/test_settings.py   # settings from .env win over the page; bad values are ignored
+python test/test_settings.py   # .env starting values, page changes, Reset, passwords kept apart and hashed
+python test/test_web.py        # signing in from the page, the page password, refusing other websites
 python probe/test_probe.py     # the probe, offline, with a check that nothing private leaks
 ```
 

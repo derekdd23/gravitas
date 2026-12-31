@@ -1,17 +1,17 @@
 """The web page and the small JSON API behind it."""
 
 import base64
+import binascii
 import csv
-import hmac
 import io
-import os
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
 from aiohttp import web
 
-from .settings import LOCAL
+from .settings import REGIONS, local_zone, zone_names
 
 STATIC = Path(__file__).parent / "static"
 TRIP_COLS = ("id,start_ts,end_ts,start_odo,end_odo,start_kwh,end_kwh,start_soc,end_soc,start_place,end_place,"
@@ -19,7 +19,7 @@ TRIP_COLS = ("id,start_ts,end_ts,start_odo,end_odo,start_kwh,end_kwh,start_soc,e
 
 
 def local_start(kind, now=None):
-    now = datetime.fromtimestamp(now or time.time(), LOCAL)
+    now = datetime.fromtimestamp(now or time.time(), local_zone())
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     if kind == "week":
         return (day - timedelta(days=6)).timestamp()
@@ -46,24 +46,50 @@ def charge_cost(row):
 
 def make_app(ctx):
     db, settings = ctx.db, ctx.settings
-    password = os.environ.get("WEB_PASSWORD", "")
-    username = os.environ.get("WEB_USERNAME", "").strip() or "gravitas"
-    tiles = os.environ.get("MAP_TILE_URL", "").strip() or "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-    tile_credit = os.environ.get("MAP_ATTRIBUTION", "").strip() or (
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> '
-        '&copy; <a href="https://carto.com/attributions">CARTO</a>')
+    verified = {}           # Authorization header -> settings.auth_version it was checked against
+
+    def password_ok(request):
+        if not settings.web_password_on():
+            return True
+        header = request.headers.get("Authorization", "")
+        if verified.get(header) == settings.auth_version:
+            return True
+        if not header.startswith("Basic "):
+            return False
+        try:
+            user, _, given = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+        except (binascii.Error, UnicodeDecodeError):
+            return False
+        if user != settings.web_username() or not settings.check_web_password(given):
+            return False
+        if len(verified) > 50:
+            verified.clear()
+        verified[header] = settings.auth_version
+        return True
+
+    def same_site(request):
+        """Changes may only come from this page itself, not from another website open in the browser."""
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return True
+        site = request.headers.get("Sec-Fetch-Site")
+        if site is not None:
+            return site in ("same-origin", "none")
+        origin = request.headers.get("Origin")
+        return origin is None or (origin != "null" and urlparse(origin).netloc == request.host)
 
     @web.middleware
     async def auth(request, handler):
-        if password and request.path != "/healthz":
-            expected = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
-            given = request.headers.get("Authorization", "")
-            if not hmac.compare_digest(given.encode(), expected.encode()):
-                return web.Response(status=401, headers={"WWW-Authenticate": 'Basic realm="Gravitas"'},
-                                    text=f"Password needed (user name: {username})")
+        if request.path != "/healthz":
+            if not password_ok(request):
+                return web.Response(status=401, headers={"WWW-Authenticate": 'Basic realm="Gravitas", charset="UTF-8"'},
+                                    text=f"Password needed (user name: {settings.web_username()})")
+            if not same_site(request):
+                return web.json_response({"error": "Changes have to come from the Gravitas page itself"}, status=403)
         response = await handler(request)
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
         return response
 
     app = web.Application(middlewares=[auth])
@@ -114,7 +140,8 @@ def make_app(ctx):
 
     async def config(request):
         return web.json_response({"units": settings["units"], "currency": settings["currency"],
-                                  "map_tiles": tiles, "map_attribution": tile_credit, "version": ctx.version})
+                                  "map_tiles": settings["map_tiles"], "map_attribution": settings["map_attribution"],
+                                  "version": ctx.version, "signed_in": bool(settings.secret("lucid_username"))})
 
     async def healthz(request):
         return web.json_response({"ok": True, "lucid": ctx.lucid.state})
@@ -170,16 +197,16 @@ def make_app(ctx):
 
     # ------------------------------------------------------------ charging
     async def charging(request):
-        now = datetime.now(LOCAL)
+        now = datetime.now(local_zone())
         month = request.query.get("month") or now.strftime("%Y-%m")
         try:
-            first = datetime.strptime(month + "-01", "%Y-%m-%d").replace(tzinfo=LOCAL)
+            first = datetime.strptime(month + "-01", "%Y-%m-%d").replace(tzinfo=local_zone())
         except ValueError:
             raise web.HTTPBadRequest(text="month must be YYYY-MM")
         nxt = (first + timedelta(days=32)).replace(day=1)
         rows = db.q("SELECT * FROM charges WHERE start_ts>=? AND start_ts<? ORDER BY start_ts DESC",
                     first.timestamp(), nxt.timestamp())
-        months = list({datetime.fromtimestamp(m["start_ts"], LOCAL).strftime("%Y-%m")
+        months = list({datetime.fromtimestamp(m["start_ts"], local_zone()).strftime("%Y-%m")
                        for m in db.q("SELECT start_ts FROM charges")})
         stats = {"count": len(rows), "kwh": 0.0, "cost": 0.0, "home_kwh": 0.0, "home_cost": 0.0,
                  "public_kwh": 0.0, "public_cost": 0.0}
@@ -191,7 +218,7 @@ def make_app(ctx):
             stats["cost"] += cost
             stats[side + "_kwh"] += kwh
             stats[side + "_cost"] += cost
-            day = datetime.fromtimestamp(c["start_ts"], LOCAL).day
+            day = datetime.fromtimestamp(c["start_ts"], local_zone()).day
             by_day.setdefault(day, {"home": 0.0, "public": 0.0})[side] += kwh
         days = (nxt - first).days
         car = db.get("car") or {}
@@ -236,7 +263,7 @@ def make_app(ctx):
         groups = {}
         for t in db.q("SELECT start_ts,start_odo,end_odo,start_kwh,end_kwh,outside FROM trips "
                       "WHERE end_ts IS NOT NULL AND start_kwh IS NOT NULL AND end_kwh IS NOT NULL"):
-            g = groups.setdefault(datetime.fromtimestamp(t["start_ts"], LOCAL).strftime("%Y-%m"),
+            g = groups.setdefault(datetime.fromtimestamp(t["start_ts"], local_zone()).strftime("%Y-%m"),
                                   {"km": 0.0, "kwh": 0.0, "temps": [], "trips": 0})
             g["km"] += (t["end_odo"] or 0) - (t["start_odo"] or 0)
             g["kwh"] += t["start_kwh"] - t["end_kwh"]
@@ -276,17 +303,75 @@ def make_app(ctx):
         return web.json_response({"sent": sent, "error": error})
 
     async def get_settings(request):
-        return web.json_response({"settings": settings.public(), "status": status(),
+        return web.json_response({"settings": settings.public(), "account": settings.account(), "status": status(),
                                   "places": db.q("SELECT * FROM places ORDER BY name"),
-                                  "car_location": bool((db.get("latest") or {}).get("lat"))})
+                                  "car_location": bool((db.get("latest") or {}).get("lat")),
+                                  "car": db.get("car"), "timezones": zone_names()})
 
     async def set_settings(request):
         data = await body(request)
-        old_home = settings["home"]
-        settings.update(data)
-        if settings["home"] != old_home or "home_radius_m" in data:
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Expected settings"}, status=400)
+        old_home, old_radius = settings["home"], settings["home_radius_m"]
+        bad = settings.update(data)
+        if settings["home"] != old_home or settings["home_radius_m"] != old_radius:
             ctx.namer.rename_all()
+        if bad:
+            return web.json_response({"error": "That value isn't valid, so it wasn't saved", "bad": bad,
+                                      "settings": settings.public()}, status=400)
         return web.json_response({"settings": settings.public()})
+
+    async def sign_in(request):
+        """Sign in to Lucid with the email and password typed on the Settings page."""
+        data = await body(request)
+        username = str(data.get("username") or "").strip()[:200]
+        password = str(data.get("password") or "")[:200]
+        region = str(data.get("region") or settings["lucid_region"]).strip().lower()
+        if not username:
+            return web.json_response({"error": "Type the email you use for the Lucid app"}, status=400)
+        if not password:
+            if username != settings.secret("lucid_username") or not settings.secret("lucid_password"):
+                return web.json_response({"error": "Type your Lucid password"}, status=400)
+            password = settings.secret("lucid_password")      # same account, keep the saved password
+        if region not in REGIONS:
+            return web.json_response({"error": "Pick a region"}, status=400)
+        if time.time() - ctx.last_sign_in < 10:
+            return web.json_response({"error": "Wait a few seconds before trying again"}, status=429)
+        ctx.last_sign_in = time.time()
+        from lucidmotors import Region
+        result = await ctx.lucid.sign_in(username, password, Region(region))
+        if result == "rejected":
+            return web.json_response({"error": "Lucid rejected that email or password. Nothing was changed."}, status=400)
+        settings.set_lucid_account(username, password)
+        settings.update({"lucid_region": region})
+        ctx.wake.set()
+        if result == "offline":
+            ctx.lucid.retry_now()
+            return web.json_response({"ok": True, "warning": "Saved, but Lucid couldn't be reached to check it. "
+                                                             "Gravitas keeps trying by itself."})
+        return web.json_response({"ok": True})
+
+    async def sign_out(request):
+        settings.set_lucid_account("", "")
+        await ctx.lucid.sign_out()
+        return web.json_response({"ok": True})
+
+    async def set_page_password(request):
+        """Set, change or turn off the password for this page."""
+        data = await body(request)
+        if settings.web_password_on() and not settings.check_web_password(str(data.get("current") or "")):
+            return web.json_response({"error": "The current password isn't right"}, status=403)
+        if data.get("off"):
+            settings.set_web_password(settings.web_username(), "")
+            return web.json_response({"ok": True})
+        password = str(data.get("password") or "")
+        username = str(data.get("username") or "").strip() or settings.web_username()
+        if len(password) < 8:
+            return web.json_response({"error": "Use at least 8 characters"}, status=400)
+        if ":" in username:
+            return web.json_response({"error": "The user name can't contain a colon"}, status=400)
+        settings.set_web_password(username, password)
+        return web.json_response({"ok": True})
 
     async def set_home(request):
         data = await body(request)
@@ -350,6 +435,9 @@ def make_app(ctx):
     r.add_post("/api/recalculate", recalc)
     r.add_post("/api/refresh", refresh)
     r.add_post("/api/login/retry", retry_login)
+    r.add_post("/api/account", sign_in)
+    r.add_post("/api/account/signout", sign_out)
+    r.add_post("/api/page-password", set_page_password)
 
     # ------------------------------------------------------------ export
     async def export(request):
@@ -365,7 +453,7 @@ def make_app(ctx):
             writer = csv.DictWriter(out, fieldnames=["start_local", "end_local", *rows[0].keys()])
             writer.writeheader()
             for row in rows:
-                fmt = lambda ts: datetime.fromtimestamp(ts, LOCAL).strftime("%Y-%m-%d %H:%M") if ts else ""
+                fmt = lambda ts: datetime.fromtimestamp(ts, local_zone()).strftime("%Y-%m-%d %H:%M") if ts else ""
                 writer.writerow({"start_local": fmt(row["start_ts"]), "end_local": fmt(row["end_ts"]), **row})
         return web.Response(text=out.getvalue(), content_type="text/csv",
                             headers={"Content-Disposition": f'attachment; filename="gravitas-{what}.csv"'})

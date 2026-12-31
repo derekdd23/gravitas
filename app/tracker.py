@@ -4,7 +4,7 @@ import math
 import time
 from datetime import datetime
 
-from .settings import LOCAL
+from .settings import local_zone
 
 DRIVE_GEARS = {"drive", "reverse", "neutral"}
 CHARGE_DONE_STATES = {"cable_connected", "charging_end_ok", "not_connected", "charging_end_error",
@@ -74,7 +74,7 @@ class Tracker:
         trip = self.state.get("trip")
         charge = self.state.get("charge")
         self.db.add_sample(s, trip["id"] if trip else self._closed_trip, charge["id"] if charge else None)
-        self.db.upsert_day(datetime.fromtimestamp(s["ts"], LOCAL).strftime("%Y-%m-%d"), s)
+        self.db.upsert_day(datetime.fromtimestamp(s["ts"], local_zone()).strftime("%Y-%m-%d"), s)
         out += self._rules(s, prev)
         self.state["prev"] = s
         self.save()
@@ -349,7 +349,7 @@ class Tracker:
             if self._hold("low", soc < threshold and s.get("charge_state") != "charging", ts):
                 out.append(("low", f"Battery is at {soc:.0f}%", self._range_mi(s), "high"))
 
-        now_local = datetime.fromtimestamp(ts, LOCAL)
+        now_local = datetime.fromtimestamp(ts, local_zone())
         if (soc is not None and parked and now_local.hour >= cfg["plugin_hour"] and soc < cfg["plugin_below"]
                 and s.get("charge_state") in ("not_connected", None, "unknown")
                 and self.at_home(s.get("lat"), s.get("lon"))

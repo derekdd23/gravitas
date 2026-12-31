@@ -18,6 +18,7 @@ jobs:
       - run: python test/test_lucid.py
       - run: python test/test_replay.py
       - run: python test/test_settings.py
+      - run: python test/test_web.py
       - run: python probe/test_probe.py
 
   # After the tests pass on main, publish ghcr.io/<owner>/gravitas:latest for Intel/AMD and ARM.

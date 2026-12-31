@@ -15,6 +15,8 @@ from lucidmotors.gen import login_session_pb2, vehicle_state_service_pb2, sentry
 
 import app.lucid as lucid_mod  # noqa: E402
 import sample  # noqa: E402
+from app.db import DB  # noqa: E402
+from app.settings import Secrets, Settings  # noqa: E402
 
 CAR = sample.timeline()[0][1]
 CALLS = []
@@ -125,9 +127,16 @@ def check(name, cond, detail=""):
         FAILS.append(name)
 
 
+def client(env):
+    folder = tempfile.mkdtemp()
+    settings = Settings(DB(os.path.join(folder, "t.db")), environ=env,
+                        secrets_store=Secrets(os.path.join(folder, "account.json")))
+    return lucid_mod.Lucid(folder, settings)
+
+
 async def main():
-    os.environ["LUCID_USERNAME"], os.environ["LUCID_PASSWORD"] = "a@b.c", "pw"
-    c = lucid_mod.Lucid(tempfile.mkdtemp())
+    env = {"LUCID_USERNAME": "a@b.c", "LUCID_PASSWORD": "pw"}
+    c = client(env)
     car = await c.fetch()
     check("signs in and reads the car", car is not None and c.state == "ok" and CALLS[:2] == ["Login", "GetUserVehicles"], CALLS)
     await c.fetch()
@@ -149,7 +158,7 @@ async def main():
                                                            "GetDocumentInfo", "GetEvents", "GetChargingAccountInfo", "GetCdrs"}, set(CALLS))
 
     MODE["password_ok"] = False
-    c2 = lucid_mod.Lucid(tempfile.mkdtemp())
+    c2 = client(env)
     car = await c2.fetch()
     check("rejected password: no data, clear message", car is None and c2.state == "login_failed", c2.state)
     before = CALLS.count("Login")
@@ -162,10 +171,24 @@ async def main():
     car = await c2.fetch()
     check("try again now works after fixing it", car is not None and c2.state == "ok", c2.state)
 
-    os.environ["LUCID_PASSWORD"] = ""
-    c3 = lucid_mod.Lucid(tempfile.mkdtemp())
+    c3 = client({})
     await c3.fetch()
-    check("no password: says so", c3.state == "no_password", c3.state)
+    check("not signed in: says so", c3.state == "no_password" and "Settings" in c3.message, c3.message)
+
+    # signing in from the page
+    MODE["password_ok"] = False
+    result = await c.sign_in("a@b.c", "wrong", c.region)
+    check("page sign-in with a wrong password is refused", result == "rejected")
+    check("a refused sign-in keeps the working session", c.api is not None and (await c.fetch()) is not None)
+    MODE["password_ok"] = True
+    result = await c3.sign_in("new@b.c", "pw2", c3.region)
+    check("page sign-in works", result == "ok" and c3.api is not None, result)
+    c3.settings.set_lucid_account("new@b.c", "pw2")
+    car = await c3.fetch()
+    check("reads the car after signing in from the page", car is not None and c3.state == "ok", c3.state)
+    await c3.sign_out()
+    c3.settings.set_lucid_account("", "")
+    check("sign out stops reading", c3.api is None and c3.state == "no_password" and (await c3.fetch()) is None)
 
 
 if __name__ == "__main__":

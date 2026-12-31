@@ -1,7 +1,6 @@
-# Copy .env.example to .env, fill in your Lucid email and password, then run:
+# Copy .env.example to .env (everything in it is optional), then run:
 #   docker compose up -d
-# and open http://<this-computer>:8790
-# Every setting in .env is passed to Gravitas (env_file below).
+# open http://<this-computer>:8790 and sign in to Lucid on the Settings page.
 services:
   gravitas:
     image: ghcr.io/derekdd23/gravitas:latest
@@ -9,10 +8,9 @@ services:
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-8790}:8790"
-    env_file: .env
-    environment:
-      LUCID_USERNAME: ${LUCID_USERNAME:?Set LUCID_USERNAME in .env}
-      LUCID_PASSWORD: ${LUCID_PASSWORD:?Set LUCID_PASSWORD in .env}
+    env_file:
+      - path: .env
+        required: false
     labels:
       # lets Watchtower update this container automatically (see README)
       - com.centurylinklabs.watchtower.enable=true

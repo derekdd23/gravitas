@@ -11,12 +11,12 @@ from aiohttp import web
 from .db import DB
 from .lucid import Lucid
 from .notify import Namer, Notifier
-from .settings import Settings
+from .settings import Secrets, Settings
 from .snapshot import car_info, snapshot
 from .tracker import Tracker
 from .web import make_app
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 class Context:
@@ -27,16 +27,17 @@ class Context:
         if not os.path.exists(os.path.join(data_dir, name)) and os.path.exists(os.path.join(data_dir, "gravity.db")):
             name = "gravity.db"     # keep using a database from before the rename
         self.db = DB(os.path.join(data_dir, name))
-        self.settings = Settings(self.db)
+        self.settings = Settings(self.db, secrets_store=Secrets(os.path.join(data_dir, "account.json")))
         self.session = None
         self.notifier = Notifier(self.db, self.settings, lambda: self.session)
         self.namer = Namer(self.db, self.settings, lambda: self.session)
         self.tracker = Tracker(self.db, self.settings, self.notifier.alert, self.namer.schedule)
-        self.lucid = Lucid(data_dir)
+        self.lucid = Lucid(data_dir, self.settings)
         self.wake = asyncio.Event()
         self.next_check = None
         self.version = VERSION
         self.release_notes = {}
+        self.last_sign_in = 0.0
 
     def interval(self):
         mode = self.tracker.mode()
@@ -116,7 +117,8 @@ async def poll_loop(ctx):
             except Exception as exc:
                 print(f"[extras] {type(exc).__name__}: {exc}", flush=True)
         else:
-            problem = ctx.tracker.app_problem(True, ctx.lucid.message)
+            # not being signed in is a choice, not a problem to send alerts about
+            problem = ctx.tracker.app_problem(ctx.lucid.state != "no_password", ctx.lucid.message)
             if problem:
                 await ctx.notifier.alert(*problem)
         mode, interval = ctx.interval()

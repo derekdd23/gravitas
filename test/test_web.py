@@ -1,0 +1,113 @@
+"""The web page's API: signing in to Lucid, the page password, and refusing changes from other websites."""
+
+import asyncio
+import base64
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+
+for name in ("LUCID_USERNAME", "LUCID_PASSWORD", "WEB_PASSWORD", "WEB_USERNAME", "NTFY_TOKEN"):
+    os.environ.pop(name, None)
+os.environ["TZ"] = "America/Denver"
+
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+import test_lucid  # noqa: E402  (swaps in the fake Lucid API)
+from app.main import Context  # noqa: E402
+from app.web import make_app  # noqa: E402
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+def basic(user, pw):
+    return {"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
+
+
+async def main():
+    folder = tempfile.mkdtemp()
+    ctx = Context(folder)
+    client = TestClient(TestServer(make_app(ctx)))
+    await client.start_server()
+    try:
+        r = await client.get("/api/settings")
+        d = await r.json()
+        check("no page password: settings open", r.status == 200 and not d["account"]["web_password_on"])
+        check("time zones listed", "America/New_York" in d["timezones"])
+
+        r = await client.post("/api/settings", json={"home_rate": 0.3}, headers={"Sec-Fetch-Site": "cross-site"})
+        check("change from another website refused", r.status == 403 and ctx.settings["home_rate"] != 0.3, r.status)
+        r = await client.post("/api/settings", json={"home_rate": 0.3}, headers={"Origin": "http://evil.example"})
+        check("change with a foreign Origin refused", r.status == 403, r.status)
+        r = await client.post("/api/settings", json={"home_rate": 0.2109}, headers={"Sec-Fetch-Site": "same-origin"})
+        check("change from this page saved", r.status == 200 and ctx.settings["home_rate"] == 0.2109, r.status)
+        r = await client.post("/api/settings", json={"timezone": "Nowhere/Land"})
+        check("bad value answered with an error", r.status == 400 and (await r.json())["bad"] == ["timezone"])
+
+        test_lucid.MODE["password_ok"] = False
+        r = await client.post("/api/account", json={"username": "me@example.com", "password": "wrong", "region": "us"})
+        check("wrong Lucid password refused and not saved", r.status == 400 and not ctx.settings.secret("lucid_username"))
+        test_lucid.MODE["password_ok"] = True
+        r = await client.post("/api/account", json={"username": "me@example.com", "password": "Zq7-secret-pw", "region": "us"})
+        check("too many sign-ins in a row slowed down", r.status == 429, r.status)
+        ctx.last_sign_in = 0
+        r = await client.post("/api/account", json={"username": "me@example.com", "password": "Zq7-secret-pw", "region": "us"})
+        check("Lucid sign-in from the page", r.status == 200 and ctx.settings.secret("lucid_password") == "Zq7-secret-pw", await r.text())
+        car = await ctx.lucid.fetch()
+        check("car read after signing in", car is not None and ctx.lucid.state == "ok", ctx.lucid.state)
+        r = await client.get("/api/settings")
+        text = await r.text()
+        d = json.loads(text)
+        check("page shows who is signed in, never the password",
+              d["account"]["lucid_username"] == "me@example.com" and d["account"]["lucid_password_saved"] and "Zq7-secret-pw" not in text)
+        ctx.last_sign_in = 0
+        r = await client.post("/api/account", json={"username": "me@example.com", "password": "", "region": "eu"})
+        check("same account, empty password keeps the saved one", r.status == 200 and ctx.settings["lucid_region"] == "eu")
+
+        r = await client.post("/api/page-password", json={"username": "alex", "password": "short"})
+        check("too-short page password refused", r.status == 400)
+        r = await client.post("/api/page-password", json={"username": "alex", "password": "correct horse"})
+        check("page password turned on", r.status == 200)
+        r = await client.get("/api/settings")
+        check("now the page needs the password", r.status == 401, r.status)
+        r = await client.get("/api/settings", headers=basic("alex", "wrong"))
+        check("wrong password refused", r.status == 401, r.status)
+        r = await client.get("/healthz")
+        check("health check works without the password", r.status == 200)
+        auth = basic("alex", "correct horse")
+        r = await client.get("/api/settings", headers=auth)
+        check("right password lets you in", r.status == 200, r.status)
+        r = await client.post("/api/page-password", json={"current": "nope", "password": "new password 1"}, headers=auth)
+        check("changing it needs the current password", r.status == 403, r.status)
+        r = await client.post("/api/page-password", json={"current": "correct horse", "username": "alex",
+                                                          "password": "new password 1"}, headers=auth)
+        check("page password changed", r.status == 200)
+        r = await client.get("/api/settings", headers=auth)
+        check("old password stops working at once", r.status == 401, r.status)
+        auth = basic("alex", "new password 1")
+        r = await client.post("/api/page-password", json={"current": "new password 1", "off": True}, headers=auth)
+        check("page password turned off", r.status == 200 and (await client.get("/api/settings")).status == 200)
+
+        r = await client.post("/api/account/signout")
+        check("sign out from the page", r.status == 200 and ctx.lucid.state == "no_password"
+              and not ctx.settings.secret("lucid_username"))
+        r = await client.get("/api/config")
+        check("map settings reach the page", "basemaps" in (await r.json())["map_tiles"])
+    finally:
+        await ctx.lucid._close()
+        await client.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+    print(f"\n{len(FAILS)} failed" if FAILS else "\nall passed")
+    sys.exit(1 if FAILS else 0)

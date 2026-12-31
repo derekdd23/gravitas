@@ -241,7 +241,7 @@ const chargeCost = c => c.cost_manual != null ? c.cost_manual : c.cost;
 function statusPill(st) {
   if (!st) return '';
   const map = { ok: ['good', `Live · checks every ${st.interval < 60 ? st.interval + ' s' : Math.round(st.interval / 60) + ' min'}`],
-    starting: ['warn', 'Starting…'], login_failed: ['bad', 'Lucid sign-in failed'], no_password: ['bad', 'No Lucid password set'],
+    starting: ['warn', 'Starting…'], login_failed: ['bad', 'Lucid sign-in failed'], no_password: ['bad', 'Not signed in to Lucid'],
     offline: ['warn', "Can't reach Lucid"], throttled: ['warn', 'Lucid asked us to slow down'] };
   const [cls, text] = map[st.state] || ['warn', st.state];
   return `<span class="pill"><span class="dot ${cls}"></span>${esc(text)}</span>`;
@@ -249,11 +249,11 @@ function statusPill(st) {
 function problemBanner(st) {
   if (!st || st.state === 'ok' || st.state === 'starting') return '';
   const fix = {
-    login_failed: 'Check LUCID_USERNAME and LUCID_PASSWORD in your .env file (or the stack\'s .env box in Dockge), restart, then try again. The app waits between attempts so Lucid doesn\'t lock your account.',
-    no_password: 'Add LUCID_USERNAME and LUCID_PASSWORD to your .env file (or the stack\'s .env box in Dockge), then restart.',
+    login_failed: 'Check your email and password under Settings › Lucid account. The app waits between attempts so Lucid doesn\'t lock your account.',
+    no_password: 'Sign in with the email and password you use for the Lucid app.',
     offline: 'The app keeps retrying by itself.', throttled: 'The app slows down for a few minutes, then carries on.',
   }[st.state] || '';
-  return `<div class="banner bad" role="alert"><span class="bad">${IC.alert}</span><div class="grow"><b>${esc(st.message || 'Problem reaching Lucid')}</b><p class="muted small">${esc(fix)} Last good reading: ${esc(ago(st.last_ok))}.</p></div>${st.state === 'login_failed' ? '<button data-act="retry-login">Try again now</button>' : ''}</div>`;
+  return `<div class="banner bad" role="alert"><span class="bad">${IC.alert}</span><div class="grow"><b>${esc(st.message || 'Problem reaching Lucid')}</b><p class="muted small">${esc(fix)} ${st.last_ok ? ` Last good reading: ${esc(ago(st.last_ok))}.` : ''}</p></div>${st.state === 'login_failed' ? '<button data-act="retry-login">Try again now</button>' : ''}${(st.state === 'login_failed' || st.state === 'no_password') && S.page !== 'settings' ? '<a class="btn primary" href="#/settings">Sign in</a>' : ''}</div>`;
 }
 function alertList(rows, full) {
   if (!rows || !rows.length) return `<p class="empty">No alerts yet.</p>`;
@@ -590,9 +590,27 @@ async function health() {
 }
 
 /* ================================================================== ALERTS */
+const ALERT_NUMS = { low_below: [1, 90, 'Battery percent'], plugin_below: [1, 100, 'Plug-in reminder percent'],
+  unlocked_minutes: [1, 240, 'Minutes unlocked'], open_minutes: [1, 240, 'Minutes open'] };
+function alertLabel(a, cfg) {
+  // the numbers in each alert are boxes you can type in
+  const text = a.template.replace('{tire_below_psi} psi', '{tire_below_psi}');
+  return esc(text).replace(/\{(\w+)\}/g, (m, k) => {
+    if (k === 'plugin_hour_text') {
+      const opts = Array.from({ length: 12 }, (_, i) => i + 12).map(h => `<option value="${h}" ${h === cfg.plugin_hour ? 'selected' : ''}>${h === 12 ? 12 : h - 12} PM</option>`).join('');
+      return `<select class="inline-in" data-setting="plugin_hour" aria-label="Plug-in reminder time">${opts}</select>`;
+    }
+    if (k === 'tire_below_psi') {
+      const v = us() ? cfg.tire_below_psi : Math.round(cfg.tire_below_psi / 14.5038 * 100) / 100;
+      return `<input type="number" class="inline-in" data-setting="tire_below_psi" ${us() ? 'min="15" max="60" step="1"' : 'min="1" max="4.2" step="0.05" data-scale="14.5038"'} value="${v}" aria-label="Tire pressure"> ${us() ? 'psi' : 'bar'}`;
+    }
+    const [min, max, label] = ALERT_NUMS[k] || [0, 9999, k];
+    return `<input type="number" class="inline-in" data-setting="${k}" min="${min}" max="${max}" step="1" value="${esc(cfg[k])}" aria-label="${label}">`;
+  });
+}
 async function alerts() {
   const d = await api('/api/alerts'), cfg = d.settings;
-  const lockedAlert = a => a.locked ? `<span class="help">Set by ${esc(a.locked)} in your .env file</span>` : '';
+  S.units = cfg.units;
   main.innerHTML = `
     <header class="head"><div><p class="eyebrow">Alerts</p><h1>Alerts on your phone</h1><p class="muted" style="margin-top:6px">Sent through ntfy, a free notification app. No account needed.</p></div></header>
     <section class="row">
@@ -607,41 +625,81 @@ async function alerts() {
           <div class="fields" style="margin-top:12px">
             ${field(cfg, 'ntfy_server', 'Server', cfg.ntfy_server, { type: 'url', style: 'flex:1 1 220px' })}
             ${field(cfg, 'ntfy_topic', 'Topic', cfg.ntfy_topic, { type: 'text', style: 'flex:1 1 180px' })}
-            ${field(cfg, 'ntfy_token', 'Access token', '', { type: 'password', style: 'flex:1 1 180px', placeholder: cfg.ntfy_token ? 'saved' : 'only if your server needs one' })}
+            <div class="field" style="flex:1 1 180px"><label for="f-ntfy_token">Access token</label><input type="password" id="f-ntfy_token" data-setting="ntfy_token" autocomplete="off" placeholder="${cfg.ntfy_token_set ? 'Saved. Type a new one to replace it' : 'Only if your server needs one'}">
+              <span class="help" id="o-ntfy_token">${cfg.ntfy_token_set ? `${cfg.ntfy_token_from_env ? 'From NTFY_TOKEN in your .env file. ' : ''}<button class="link" data-act="clear-token">Remove token</button>` : ''}</span></div>
           </div></details>
       </div>
       <div class="card grow1"><h2>Send me an alert when</h2>
-        <ul class="rules">${cfg.alert_list.map(a => `<li><span id="lbl-${a.key}">${esc(a.label)}${lockedAlert(a)}</span><button class="switch" role="switch" aria-checked="${a.on}" aria-labelledby="lbl-${a.key}" data-act="toggle-alert" data-key="${a.key}" ${a.locked ? 'disabled' : ''}></button></li>`).join('')}</ul>
-        <details><summary class="small faint" style="cursor:pointer">Change the numbers</summary>
-          <div class="fields" style="margin-top:12px">
-            ${field(cfg, 'low_below', 'Low battery', cfg.low_below, { unit: '%', min: 1, max: 90 })}${field(cfg, 'plugin_below', 'Plug-in reminder below', cfg.plugin_below, { unit: '%', min: 1, max: 100 })}${field(cfg, 'plugin_hour', 'Plug-in reminder at', cfg.plugin_hour, { unit: "o'clock (24 h)", min: 12, max: 23 })}
-            ${field(cfg, 'unlocked_minutes', 'Unlocked for', cfg.unlocked_minutes, { unit: 'min', min: 1, max: 240 })}${field(cfg, 'open_minutes', 'Open for', cfg.open_minutes, { unit: 'min', min: 1, max: 240 })}${field(cfg, 'tire_below_psi', 'Tire below', cfg.tire_below_psi, { unit: 'psi', min: 15, max: 60 })}
-          </div></details>
+        <p class="small faint">Type in the boxes to change the numbers.</p>
+        <ul class="rules">${cfg.alert_list.map(a => `<li><span id="lbl-${a.key}" class="alert-text">${alertLabel(a, cfg)}</span><button class="switch" role="switch" aria-checked="${a.on}" aria-label="${esc(a.label)}" data-act="toggle-alert" data-key="${a.key}"></button></li>`).join('')}</ul>
       </div>
     </section>
     <section class="card"><h2>Recent alerts</h2>${alertList(d.recent, true)}</section>`;
 }
 
 /* ================================================================== SETTINGS */
+function origin(cfg, key) {
+  const env = cfg.from_env && cfg.from_env[key], edited = (cfg.edited || []).includes(key);
+  if (edited) return `Changed here · <button class="link" data-act="reset" data-key="${key}">Reset to ${env ? `the .env value` : 'default'}</button>`;
+  if (env) return `From ${esc(env)} in your .env file`;
+  return '';
+}
 function field(cfg, key, label, value, opts = {}) {
-  const locked = cfg.locked && cfg.locked[key];
   const attrs = [opts.step ? `step="${opts.step}"` : '', opts.min != null ? `min="${opts.min}"` : '', opts.max != null ? `max="${opts.max}"` : '',
-    opts.placeholder ? `placeholder="${esc(opts.placeholder)}"` : '', locked ? 'disabled' : ''].join(' ');
-  return `<div class="field" style="${opts.style || ''}"><label for="f-${key}">${label}</label><div class="inline">${opts.pre ? `<span class="faint">${esc(opts.pre)}</span>` : ''}<input type="${opts.type || 'number'}" id="f-${key}" data-setting="${key}" value="${esc(value)}" ${attrs}>${opts.unit ? `<span class="faint">${esc(opts.unit)}</span>` : ''}</div>${locked ? `<span class="help">Set by ${esc(locked)} in your .env file</span>` : opts.help ? `<span class="help">${opts.help}</span>` : ''}</div>`;
+    opts.placeholder ? `placeholder="${esc(opts.placeholder)}"` : '', opts.list ? `list="${opts.list}"` : '', opts.type && opts.type !== 'number' ? 'autocomplete="off" spellcheck="false"' : ''].join(' ');
+  return `<div class="field" style="${opts.style || ''}"><label for="f-${key}">${label}</label><div class="inline">${opts.pre ? `<span class="faint">${esc(opts.pre)}</span>` : ''}<input type="${opts.type || 'number'}" id="f-${key}" data-setting="${key}" value="${esc(value)}" ${attrs}>${opts.unit ? `<span class="faint">${esc(opts.unit)}</span>` : ''}</div>${opts.help ? `<span class="help">${opts.help}</span>` : ''}<span class="help" id="o-${key}">${origin(cfg, key)}</span></div>`;
 }
 function switchRow(cfg, key, label, help) {
-  const locked = cfg.locked && cfg.locked[key];
-  return `<div class="rules" style="list-style:none"><li style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0"><span id="lbl-${key}">${label}${help ? `<span class="small faint" style="display:block">${help}</span>` : ''}${locked ? `<span class="help" style="display:block">Set by ${esc(locked)} in your .env file</span>` : ''}</span><button class="switch" role="switch" aria-checked="${cfg[key]}" aria-labelledby="lbl-${key}" data-act="toggle-setting" data-key="${key}" ${locked ? 'disabled' : ''}></button></li></div>`;
+  return `<div class="rules" style="list-style:none"><li style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0"><span id="lbl-${key}">${label}${help ? `<span class="small faint" style="display:block">${help}</span>` : ''}<span class="help" style="display:block" id="o-${key}">${origin(cfg, key)}</span></span><button class="switch" role="switch" aria-checked="${cfg[key]}" aria-labelledby="lbl-${key}" data-act="toggle-setting" data-key="${key}"></button></li></div>`;
+}
+function accountCard(d) {
+  const a = d.account, st = d.status, cfg = d.settings, signedIn = !!a.lucid_username && a.lucid_password_saved;
+  const regions = Object.entries(cfg.regions).map(([k, v]) => `<option value="${k}" ${cfg.lucid_region === k ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  return `<section class="card" id="account"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2 style="margin:0">Lucid account</h2>${statusPill(st)}</div>
+    <p class="small muted">${signedIn ? `Signed in as <b>${esc(a.lucid_username)}</b>${a.lucid_from_env ? ' (from your .env file)' : ''}. Last good reading: ${esc(ago(st.last_ok))}.` : 'Sign in with the email and password you use for the Lucid app.'}${st.state !== 'ok' && st.state !== 'no_password' && st.message ? ` <span class="${st.state === 'starting' ? 'faint' : 'warn'}">${esc(st.message)}</span>` : ''}</p>
+    <form data-form="sign-in" class="fields" autocomplete="on">
+      <div class="field" style="flex:1 1 240px"><label for="acc-user">Email</label><input type="email" id="acc-user" name="username" autocomplete="username" required value="${esc(a.lucid_username)}"></div>
+      <div class="field" style="flex:1 1 200px"><label for="acc-pass">Password</label><input type="password" id="acc-pass" name="password" autocomplete="current-password" placeholder="${a.lucid_password_saved ? 'Saved. Leave empty to keep it' : ''}" ${a.lucid_password_saved ? '' : 'required'}></div>
+      <div class="field" style="flex:0 1 220px"><label for="acc-region">Region</label><select id="acc-region" name="region">${regions}</select></div>
+      <div class="field" style="justify-content:flex-end;align-self:flex-end"><button class="primary" type="submit" id="signin-btn">${signedIn ? 'Sign in again' : 'Sign in'}</button></div>
+    </form>
+    <p id="signin-result" class="small" aria-live="polite"></p>
+    <p class="small faint">Your password stays on this computer, in Gravitas's data folder, and is never shown again. Gravitas only reads from Lucid. It can't unlock, open or start the car.</p>
+    <details><summary class="small faint" style="cursor:pointer">More</summary>
+      <div class="fields" style="margin-top:12px">${field(cfg, 'lucid_vin', 'Which car (VIN)', cfg.lucid_vin, { type: 'text', style: 'flex:0 1 260px', placeholder: 'Only if your account has more than one car' })}</div>
+      <div class="inline" style="margin-top:12px"><button data-act="refresh">${IC.refresh}Check the car now</button>${signedIn ? '<button class="ghost" data-act="sign-out">Sign out of Lucid</button>' : ''}
+        <a class="btn" href="/api/export/trips.csv" download>${IC.down}Trips CSV</a><a class="btn" href="/api/export/charges.csv" download>${IC.down}Charging CSV</a></div>
+      <p class="small faint" style="margin-top:8px">Gravitas ${esc(st.version)}. Car is ${esc(st.mode)}.</p>
+    </details>
+  </section>`;
+}
+function pagePasswordCard(a) {
+  const on = a.web_password_on;
+  return `<section class="card" id="page-password"><h2>Password for this page</h2>
+    <p class="small ${on ? 'muted' : 'warn'}">${on ? `On. User name: <b>${esc(a.web_username)}</b>${a.web_password_from_env ? ' (from WEB_PASSWORD in your .env file)' : ''}.` : 'Off. Anyone on your home network who opens this page can see where the car is and change these settings, including the Lucid sign-in.'}</p>
+    <form data-form="page-password" class="fields" autocomplete="on">
+      <input type="text" name="user-hint" autocomplete="username" value="${esc(a.web_username)}" hidden>
+      <div class="field" style="flex:0 1 180px"><label for="pp-user">User name</label><input type="text" id="pp-user" name="username" autocomplete="off" value="${esc(a.web_username)}"></div>
+      ${on ? `<div class="field" style="flex:1 1 180px"><label for="pp-current">Current password</label><input type="password" id="pp-current" name="current" autocomplete="current-password" required></div>` : ''}
+      <div class="field" style="flex:1 1 180px"><label for="pp-new">${on ? 'New password' : 'Password'}</label><input type="password" id="pp-new" name="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field" style="flex:1 1 180px"><label for="pp-confirm">Type it again</label><input type="password" id="pp-confirm" name="confirm" autocomplete="new-password" minlength="8" required></div>
+      <div class="field" style="justify-content:flex-end;align-self:flex-end"><button class="primary" type="submit">${on ? 'Change password' : 'Turn on password'}</button></div>
+    </form>
+    <p id="pp-result" class="small" aria-live="polite"></p>
+    ${on ? '<div><button class="ghost" data-act="password-off">Turn the password off</button></div>' : ''}
+    <p class="small faint">Your browser asks for it once and remembers it. Forgot it? Add <code>RESET_WEB_PASSWORD=yes</code> to your .env file, restart Gravitas, then take that line out again.</p>
+  </section>`;
 }
 
 async function settings() {
   const d = await api('/api/settings'), cfg = d.settings, st = d.status;
   S.units = cfg.units;
-  const home = cfg.home, money_ = cfg.currency, locked = cfg.locked || {};
+  const home = cfg.home, money_ = cfg.currency;
+  const browserTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return ''; } })();
   const price = (key, label, help) => field(cfg, key, label, cfg[key], { step: 0.001, min: 0, pre: money_, unit: 'per kWh', help });
   main.innerHTML = `
-    <header class="head"><div><p class="eyebrow">Settings</p><h1>Settings</h1><p class="muted" style="margin-top:6px">Changes save as you make them. Anything set in your .env file is greyed out here: change it there and restart Gravitas.</p></div></header>
-    ${problemBanner(st)}
+    <header class="head"><div><p class="eyebrow">Settings</p><h1>Settings</h1><p class="muted" style="margin-top:6px">Changes save as you make them. Values from your .env file are only starting points: anything you change here wins.</p></div></header>
+    ${accountCard(d)}
     <section class="card"><h2>Electricity prices</h2>
       <p class="small muted">Use the all-in price per kWh from your bill (supply plus delivery). Leave out fixed monthly charges.</p>
       <div class="fields">
@@ -656,23 +714,30 @@ async function settings() {
       <div><button data-act="recalc">Apply these prices to past trips and sessions</button></div>
     </section>
     <section class="card"><h2>Home and places</h2>
-      ${locked.home ? `<p>Home is set by ${esc(locked.home)} in your .env file.</p>` : `
-      <p>${home ? 'Home is set.' : 'Home is not set yet.'}</p>
+      <p>${home ? 'Home is set.' : 'Home is not set yet.'} <span class="help" id="o-home">${origin(cfg, 'home')}</span></p>
       <div class="inline"><button data-act="home-here">${IC.pin}Use the car's current location as Home</button>${home ? '<button class="ghost" data-act="home-clear">Clear Home</button>' : ''}</div>
-      <p class="small faint">Press it while the car is parked at home. To name other places, open a trip and use "Name these places".</p>`}
+      <p class="small faint">Press it while the car is parked at home. To name other places, open a trip and use "Name these places".</p>
       <div class="fields">${field(cfg, 'home_radius_m', 'Counts as Home within', cfg.home_radius_m, { unit: 'meters', min: 30, max: 2000 })}</div>
       ${d.places.length ? `<ul class="rules">${d.places.map(p => `<li><span>${esc(p.name)}</span><button class="ghost" data-act="delete-place" data-id="${p.id}">Remove</button></li>`).join('')}</ul>` : ''}
       ${switchRow(cfg, 'place_names', 'Look up place names on OpenStreetMap', 'Sends the start and end points of trips (not your saved places) to OpenStreetMap to get names like a store or street.')}
     </section>
     <section class="card"><h2>Display</h2>
-      <div class="seg" role="group" aria-label="Units"><button aria-pressed="${cfg.units === 'us'}" data-act="units" data-units="us" ${locked.units ? 'disabled' : ''}>Miles, °F, psi</button><button aria-pressed="${cfg.units === 'metric'}" data-act="units" data-units="metric" ${locked.units ? 'disabled' : ''}>Kilometers, °C, bar</button></div>
-      ${locked.units ? `<span class="help">Set by ${esc(locked.units)} in your .env file</span>` : ''}
+      <div class="seg" role="group" aria-label="Units"><button aria-pressed="${cfg.units === 'us'}" data-act="units" data-units="us">Miles, °F, psi</button><button aria-pressed="${cfg.units === 'metric'}" data-act="units" data-units="metric">Kilometers, °C, bar</button></div>
+      <span class="help" id="o-units">${origin(cfg, 'units')}</span>
       <div class="fields">
         ${field(cfg, 'currency', 'Currency symbol', cfg.currency, { type: 'text', style: 'flex:0 1 140px' })}
+        ${field(cfg, 'timezone', 'Time zone', cfg.timezone, { type: 'text', style: 'flex:1 1 240px', list: 'tz-list', help: 'Used for days, weeks and months, and for the night price.' })}
         ${field(cfg, 'app_url', 'Address of this page', cfg.app_url, { type: 'url', style: 'flex:1 1 320px', help: 'Tapping an alert on your phone opens this address.' })}
       </div>
-      ${locked.app_url ? '' : `<div><button class="ghost" data-act="use-this-address">Use ${esc(location.origin)}</button></div>`}
+      <datalist id="tz-list">${d.timezones.map(z => `<option value="${esc(z)}">`).join('')}</datalist>
+      <div class="inline">${browserTz && browserTz !== cfg.timezone ? `<button class="ghost" data-act="use-browser-tz" data-tz="${esc(browserTz)}">Use this device's time zone (${esc(browserTz)})</button>` : ''}${cfg.app_url !== location.origin ? `<button class="ghost" data-act="use-this-address">Use ${esc(location.origin)} as the address</button>` : ''}</div>
+      <details><summary class="small faint" style="cursor:pointer">Map style</summary>
+        <div class="fields" style="margin-top:12px">
+          ${field(cfg, 'map_tiles', 'Map tiles address', cfg.map_tiles, { type: 'url', style: 'flex:1 1 100%', help: 'Any map tile address with {z}, {x} and {y} in it.' })}
+          ${field(cfg, 'map_attribution', 'Map credit', cfg.map_attribution, { type: 'text', style: 'flex:1 1 100%', help: 'Shown in the corner of maps. Links are allowed.' })}
+        </div></details>
     </section>
+    ${pagePasswordCard(d.account)}
     <section class="card"><h2>How often to check the car</h2>
       <p class="small muted">Checking reads Lucid's servers. It doesn't wake the car or use its battery.</p>
       <div class="fields">${field(cfg, 'poll_drive', 'While driving', cfg.poll_drive, { unit: 's', min: 15, max: 300 })}${field(cfg, 'poll_charge', 'While charging', cfg.poll_charge, { unit: 's', min: 30, max: 600 })}${field(cfg, 'poll_awake', 'Parked, awake', cfg.poll_awake, { unit: 's', min: 30, max: 600 })}${field(cfg, 'poll_asleep', 'Parked, asleep', cfg.poll_asleep, { unit: 's', min: 60, max: 1800 })}</div>
@@ -683,16 +748,6 @@ async function settings() {
         ${field(cfg, 'sentry_minutes', 'Check for new Sentry events every', cfg.sentry_minutes, { unit: 'min (0 = never)', min: 0, max: 1440 })}
         ${field(cfg, 'keep_detail_days', 'Keep detailed readings for', cfg.keep_detail_days, { unit: 'days', min: 30, max: 36500, help: 'Trips, charging sessions and daily records are always kept.' })}
       </div>
-    </section>
-    <section class="card"><h2>Connection to Lucid</h2>
-      <div class="kv" style="border:0;padding:0">
-        <div><span>Status</span><span>${statusPill(st)}</span></div>
-        <div><span>Last good reading</span><span>${esc(ago(st.last_ok))}</span></div>
-        <div><span>Car is</span><span>${esc(cap(st.mode))}</span></div>
-        <div><span>App version</span><span>${esc(st.version)}</span></div>
-      </div>
-      <div class="inline"><button data-act="refresh">${IC.refresh}Check the car now</button><button class="ghost" data-act="retry-login">Sign in to Lucid again</button>
-        <a class="btn" href="/api/export/trips.csv" download>${IC.down}Trips CSV</a><a class="btn" href="/api/export/charges.csv" download>${IC.down}Charging CSV</a></div>
     </section>`;
 }
 
@@ -700,9 +755,15 @@ async function settings() {
 async function loadConfig() {
   try { S.cfg = await api('/api/config'); S.units = S.cfg.units; } catch (e) { /* keep the defaults */ }
 }
+function showOrigins(cfg) {
+  document.querySelectorAll('[id^="o-"]').forEach(el => {
+    const key = el.id.slice(2);
+    if (key !== 'ntfy_token' && cfg.from_env) el.innerHTML = origin(cfg, key);
+  });
+}
 async function saveSetting(key, value) {
-  try { await post('/api/settings', { [key]: value }); await loadConfig(); toast('Saved'); }
-  catch (e) { toast(e.message); }
+  try { const r = await post('/api/settings', { [key]: value }); await loadConfig(); showOrigins(r.settings); toast('Saved'); }
+  catch (e) { toast(e.message); if (S.page === 'settings' || S.page === 'alerts') render(); }
 }
 const ACTIONS = {
   async refresh() { await post('/api/refresh'); toast('Checking the car…'); setTimeout(() => render(true), 4000); },
@@ -741,6 +802,20 @@ const ACTIONS = {
   },
   async units(el) { await saveSetting('units', el.dataset.units); render(); },
   async 'use-this-address'() { await saveSetting('app_url', location.origin); render(); },
+  async 'use-browser-tz'(el) { await saveSetting('timezone', el.dataset.tz); render(); },
+  async reset(el) { await post('/api/settings', { reset: [el.dataset.key] }); await loadConfig(); toast('Back to the starting value'); render(); },
+  async 'clear-token'() { await saveSetting('ntfy_token', ''); render(); },
+  async 'sign-out'() {
+    if (!confirm('Sign out of Lucid? Gravitas stops reading the car until you sign in again. Your history is kept.')) return;
+    await post('/api/account/signout'); toast('Signed out'); render();
+  },
+  async 'password-off'() {
+    const current = $('#pp-current'), out = $('#pp-result');
+    if (!current.value) { out.textContent = 'Type the current password first.'; out.className = 'small bad'; current.focus(); return; }
+    if (!confirm('Turn off the password for this page? Anyone on your network could then open it.')) return;
+    try { await post('/api/page-password', { off: true, current: current.value }); toast('Password turned off'); setTimeout(() => location.reload(), 800); }
+    catch (e) { out.textContent = e.message; out.className = 'small bad'; }
+  },
   async 'test-alert'() {
     const out = $('#test-result'); out.textContent = 'Sending…'; out.className = 'small faint';
     try {
@@ -757,10 +832,37 @@ main.addEventListener('click', e => {
   const row = e.target.closest('tr[data-href]');
   if (row && !e.target.closest('a,button')) location.hash = row.dataset.href;
 });
+const FORMS = {
+  async 'sign-in'(f) {
+    const out = $('#signin-result'), btn = $('#signin-btn');
+    btn.disabled = true; out.textContent = 'Signing in to Lucid…'; out.className = 'small faint';
+    try {
+      const r = await post('/api/account', { username: f.username.value.trim(), password: f.password.value, region: f.region.value });
+      f.password.value = '';
+      out.textContent = r.warning || 'Signed in. Reading the car…'; out.className = r.warning ? 'small warn' : 'small good';
+      await loadConfig(); setTimeout(() => { if (S.page === 'settings') render(); }, 5000);
+    } catch (e) { out.textContent = e.message; out.className = 'small bad'; }
+    btn.disabled = false;
+  },
+  async 'page-password'(f) {
+    const out = $('#pp-result');
+    if (f.password.value !== f.confirm.value) { out.textContent = "The two passwords don't match."; out.className = 'small bad'; return; }
+    try {
+      await post('/api/page-password', { username: f.username.value.trim(), password: f.password.value, current: f.current ? f.current.value : '' });
+      out.textContent = 'Saved. Your browser will ask for the new password now.'; out.className = 'small good';
+      setTimeout(() => location.reload(), 1500);
+    } catch (e) { out.textContent = e.message; out.className = 'small bad'; }
+  },
+};
+main.addEventListener('submit', e => {
+  const f = e.target;
+  if (f.dataset.form && FORMS[f.dataset.form]) { e.preventDefault(); FORMS[f.dataset.form](f); }
+});
 main.addEventListener('change', e => {
   const el = e.target;
   if (el.id === 'month') { S.chargeMonth = el.value; if (location.hash.startsWith('#/charging/')) location.hash = '#/charging'; else render(); return; }
   if (el.dataset.setting) {
+    if (el.dataset.setting === 'ntfy_token' && !el.value.trim()) return;
     let v = el.type === 'number' ? parseFloat(el.value) : el.value;
     if (el.type === 'number' && isNaN(v)) return;
     if (el.dataset.scale) v = v * parseFloat(el.dataset.scale);

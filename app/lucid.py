@@ -6,6 +6,7 @@ GetCdrs (charging history) and GetEvents (Sentry). Nothing that wakes, unlocks,
 opens or changes the car.
 """
 
+import asyncio
 import os
 import time
 import uuid
@@ -21,12 +22,10 @@ NETWORK_RETRY = [60, 120, 300, 600, 900]
 
 
 class Lucid:
-    def __init__(self, data_dir):
-        self.username = os.environ.get("LUCID_USERNAME", "").strip()
-        self.password = os.environ.get("LUCID_PASSWORD", "")
-        self.region = Region((os.environ.get("LUCID_REGION", "us") or "us").strip().lower())
-        self.vin = os.environ.get("LUCID_VIN", "").strip().upper()
+    def __init__(self, data_dir, settings):
+        self.settings = settings        # the sign-in, region and car come from Settings
         self.data_dir = data_dir
+        self.lock = asyncio.Lock()
         self.api = None
         self.vehicle = None
         self.state = "starting"       # starting | ok | no_password | login_failed | offline | throttled
@@ -37,6 +36,22 @@ class Lucid:
         self.network_failures = 0
         self.next_try = 0
         self.ema_ids = []
+
+    @property
+    def username(self):
+        return self.settings.secret("lucid_username")
+
+    @property
+    def password(self):
+        return self.settings.secret("lucid_password")
+
+    @property
+    def region(self):
+        return Region(self.settings["lucid_region"])
+
+    @property
+    def vin(self):
+        return (self.settings["lucid_vin"] or "").upper()
 
     # ---------------------------------------------------------------- session
     def _device_id(self):
@@ -62,21 +77,38 @@ class Lucid:
                 pass
         self.api = None
 
-    async def login(self):
-        if not self.username or not self.password:
-            self._problem("no_password", "LUCID_USERNAME and LUCID_PASSWORD aren't set", 3600)
-            return False
-        await self._close()
-        api = LucidAPI(region=self.region)
+    async def _attempt(self, username, password, region):
+        """Sign in. Returns (api, reply); raises grpc errors as they come."""
+        api = LucidAPI(region=region)
         device_id = self._device_id()
         try:
             reply = await api._login_service.Login(login_session_pb2.LoginRequest(
-                username=self.username, password=self.password,
+                username=username, password=password,
                 notification_channel_type=NotificationChannelType.NOTIFICATION_CHANNEL_FIREBASE,
                 notification_device_token=device_id, os=login_session_pb2.Os.OS_IOS, locale="en_US",
                 client_name=f"python-lucidmotors/{lucidmotors.__version__}", device_id=device_id))
-        except grpc.aio.AioRpcError as exc:
+        except BaseException:
             await api.close()
+            raise
+        api._save_session(reply.session_info)
+        return api, reply
+
+    def _signed_in(self, api, reply):
+        self.api = api
+        self.vehicle = None
+        self.login_failures = 0
+        self.next_try = 0
+        self.ema_ids = [e for e in [reply.user_profile.ema_id] if e]
+        print("[lucid] signed in", flush=True)
+
+    async def login(self):
+        if not self.username or not self.password:
+            self._problem("no_password", "Not signed in to Lucid yet. Open Settings to sign in.", 3600)
+            return False
+        await self._close()
+        try:
+            api, reply = await self._attempt(self.username, self.password, self.region)
+        except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.UNAUTHENTICATED:
                 wait = LOGIN_RETRY[min(self.login_failures, len(LOGIN_RETRY) - 1)]
                 self.login_failures += 1
@@ -85,15 +117,35 @@ class Lucid:
                 self._net_problem(exc)
             return False
         except Exception as exc:
-            await api.close()
             self._net_problem(exc)
             return False
-        api._save_session(reply.session_info)
-        self.api = api
-        self.login_failures = 0
-        self.ema_ids = [e for e in [reply.user_profile.ema_id] if e]
-        print("[lucid] signed in", flush=True)
+        self._signed_in(api, reply)
         return True
+
+    async def sign_in(self, username, password, region):
+        """Sign in with an email and password typed on the page. The current session keeps going
+        if Lucid rejects them. Returns "ok", "rejected" or "offline"."""
+        async with self.lock:
+            try:
+                api, reply = await self._attempt(username, password, region)
+            except grpc.aio.AioRpcError as exc:
+                if exc.code() == grpc.StatusCode.UNAUTHENTICATED:
+                    return "rejected"
+                return "offline"
+            except Exception:
+                return "offline"
+            await self._close()
+            self._signed_in(api, reply)
+            self.state, self.message, self.problem_since = "starting", "Signed in. Reading the car…", None
+            return "ok"
+
+    async def sign_out(self):
+        async with self.lock:
+            await self._close()
+            self.vehicle = None
+            self.ema_ids = []
+            self.problem_since = None
+            self._problem("no_password", "Signed out of Lucid. Open Settings to sign in.", 3600)
 
     def _net_problem(self, exc):
         code = exc.code().name if isinstance(exc, grpc.aio.AioRpcError) else type(exc).__name__
@@ -120,11 +172,17 @@ class Lucid:
 
     def retry_now(self):
         self.next_try = 0
+        if self.state == "no_password" and self.username and self.password:
+            self.state = "starting"
         self.login_failures = max(0, self.login_failures - 1)
 
     # ---------------------------------------------------------------- reads
     async def fetch(self):
         """The car's latest data, or None (with self.state saying why)."""
+        async with self.lock:
+            return await self._fetch()
+
+    async def _fetch(self):
         if not await self.ensure():
             return None
         try:
