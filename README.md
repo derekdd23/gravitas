@@ -15,6 +15,7 @@ It is **read-only**: it never unlocks, wakes, opens or changes anything on the c
 
 | Page | What's on it |
 |---|---|
+| **Car** | Everything the car reports: Status cards with plain labels and units, a searchable list of every field (including ones python-lucidmotors doesn't name yet), and the raw reply of each call as JSON, with a switch to hide personal details |
 | **Overview** | Battery and range, the range at your real driving, your efficiency, live battery power, locks, doors and windows, Sentry, a map of where the car is, tire pressures, recent alerts |
 | **Trips** | Every drive is recorded automatically, with a map, speed and power charts, energy used, efficiency and cost |
 | **Charging** | Every session, with energy added, power curve, cost, home versus public, and your charging accounts |
@@ -190,6 +191,8 @@ can't be read are ignored with a note in the log.
   only by the app, and is never sent back to the browser. (A password in `.env` stays
   there.) Gravitas keeps its Lucid session in memory and never writes it to disk.
 - A page password set on the page is stored as a salted hash, not as the password.
+- The Car page keeps the latest reply of each read-only call so it can show the raw data. The sign-in
+  reply is never kept, because it holds your session tokens, and Sentry photo links are hidden.
 - The page refuses changes that come from other websites open in your browser.
 - History is kept in `gravitas.db` (SQLite) in the data folder. Back up that folder to
   keep it, and keep the backup private, since `account.json` is in it too.
@@ -248,6 +251,7 @@ app/            the app: Python, aiohttp and SQLite, with a plain HTML and JavaS
   snapshot.py   turns Lucid's data into plain values, including fields the library doesn't name yet
   tracker.py    detects trips and charging sessions, and decides when to alert
   notify.py     ntfy alerts and place names (your saved places first, then OpenStreetMap)
+  fields.py     every field of Lucid's replies, labelled and grouped, and the raw view (Car page)
   web.py        the page and its JSON API
   static/       index.html, app.js, app.css
 test/           made-up data only
@@ -265,6 +269,7 @@ python test/test_lucid.py      # sign-in, refresh and wrong-password handling, a
 python test/test_replay.py     # the sample evening through the whole app
 python test/test_settings.py   # .env starting values, page changes, Reset, passwords kept apart and hashed
 python test/test_web.py        # signing in from the page, the page password, refusing other websites
+python test/test_fields.py     # the Car page: every field labelled, unknown fields decoded, no secrets in raw
 python test/test_apiwatch.py   # the API watcher: shapes without values, each kind of change, issues
 python probe/test_probe.py     # the probe, offline, with a check that nothing private leaks
 ```

@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from aiohttp import web
 
+from .fields import CALLS, SECTIONS, flatten, parse, to_raw
 from .settings import REGIONS, local_zone, zone_names
 
 STATIC = Path(__file__).parent / "static"
@@ -290,6 +291,39 @@ def make_app(ctx):
         raise web.HTTPFound(notes["url"])
 
     r.add_get("/api/release-notes", release_notes)
+
+    # ------------------------------------------------------------ car: every field, and the raw replies
+    def current_car():
+        item = ctx.lucid.raw.get("GetUserVehicles")
+        reply = parse("GetUserVehicles", item)
+        if reply is None or not reply.user_vehicle_data:
+            return None, item
+        cars = list(reply.user_vehicle_data)
+        vin = (ctx.lucid.vehicle.config.vin if ctx.lucid.vehicle is not None else "") or settings["lucid_vin"]
+        car = next((c for c in cars if vin and c.config.vin.upper() == vin.upper()), cars[0])
+        return car, item
+
+    async def car_fields(request):
+        car, item = current_car()
+        if car is None:
+            return web.json_response({"fields": [], "sections": SECTIONS, "ts": None, "status": status(),
+                                      "units": settings["units"]})
+        return web.json_response({"fields": flatten(car), "sections": SECTIONS, "ts": item["ts"],
+                                  "car_ts": car.state.last_updated_ms / 1000 if car.state.last_updated_ms else None,
+                                  "status": status(), "units": settings["units"]})
+
+    async def raw(request):
+        call = request.query.get("call") or "GetUserVehicles"
+        calls = [{"call": c, "label": label, "ts": (ctx.lucid.raw.get(c) or {}).get("ts")} for c, (label, _) in CALLS.items()]
+        if call not in CALLS:
+            raise web.HTTPNotFound(text="Unknown call")
+        item = ctx.lucid.raw.get(call)
+        reply = parse(call, item)
+        return web.json_response({"call": call, "label": CALLS[call][0], "ts": item["ts"] if item else None,
+                                  "data": to_raw(reply) if reply is not None else None, "calls": calls})
+
+    r.add_get("/api/car", car_fields)
+    r.add_get("/api/raw", raw)
 
     # ------------------------------------------------------------ alerts and settings
     async def alerts(request):

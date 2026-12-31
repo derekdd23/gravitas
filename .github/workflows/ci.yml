@@ -19,6 +19,7 @@ jobs:
       - run: python test/test_replay.py
       - run: python test/test_settings.py
       - run: python test/test_web.py
+      - run: python test/test_fields.py
       - run: python test/test_apiwatch.py
       - run: python probe/test_probe.py
 

@@ -9,6 +9,7 @@ import aiohttp
 from aiohttp import web
 
 from .db import DB
+from .fields import CALLS
 from .lucid import Lucid
 from .notify import Namer, Notifier
 from .settings import Secrets, Settings
@@ -16,7 +17,7 @@ from .snapshot import car_info, snapshot
 from .tracker import Tracker
 from .web import make_app
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 class Context:
@@ -33,6 +34,11 @@ class Context:
         self.namer = Namer(self.db, self.settings, lambda: self.session)
         self.tracker = Tracker(self.db, self.settings, self.notifier.alert, self.namer.schedule)
         self.lucid = Lucid(data_dir, self.settings)
+        for call in CALLS:                       # the latest replies, for the Car page's raw view
+            item = self.db.get("raw:" + call)
+            if item:
+                self.lucid.raw[call] = item
+        self.lucid.on_raw = lambda call, item: self.db.put("raw:" + call, item)
         self.wake = asyncio.Event()
         self.next_check = None
         self.version = VERSION

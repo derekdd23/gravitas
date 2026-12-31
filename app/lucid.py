@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 
 import grpc
 import lucidmotors
+
+from .fields import keep
 from lucidmotors import LucidAPI, NotificationChannelType, Region
 from lucidmotors.gen import charging_service_pb2, login_session_pb2, sentry_service_pb2, vehicle_state_service_pb2
 
@@ -36,6 +38,19 @@ class Lucid:
         self.network_failures = 0
         self.next_try = 0
         self.ema_ids = []
+        self.raw = {}               # call -> {"ts", "b64"}: the latest reply of each read-only call (never the sign-in)
+        self.on_raw = None
+
+    def _keep(self, call, reply):
+        if reply is None:
+            return
+        item = {"ts": time.time(), "b64": keep(reply)}
+        self.raw[call] = item
+        if self.on_raw:
+            try:
+                self.on_raw(call, item)
+            except Exception as exc:
+                print(f"[lucid] couldn't save the latest {call} reply: {type(exc).__name__}", flush=True)
 
     @property
     def username(self):
@@ -197,6 +212,7 @@ class Lucid:
         except Exception as exc:
             self._net_problem(exc)
             return None
+        self._keep("GetUserVehicles", reply)
         cars = list(reply.user_vehicle_data)
         if not cars:
             self._problem("offline", "No cars on this Lucid account", 3600)
@@ -233,6 +249,7 @@ class Lucid:
             vehicle_state_service_pb2.GetOtaVersionHistoryRequest(vin=v.config.vin, offset=0, limit=50)))
         if reply is None:
             return None
+        self._keep("GetOtaVersionHistory", reply)
         out = []
         for item in reply.values:
             when = None
@@ -257,6 +274,7 @@ class Lucid:
                 vehicle_state_service_pb2.GetDocumentInfoRequest(
                     vehicle_id=v.vehicle_id, vin=v.config.vin, version=version, document_type=value.number)))
             if reply is not None and reply.url:
+                self._keep("GetDocumentInfo", reply)
                 return {"url": reply.url, "description": reply.info.description}
         return None
 
@@ -264,6 +282,7 @@ class Lucid:
         v = self.vehicle
         reply = await self._call(lambda: self.api._charging_service.GetChargingAccountInfo(
             charging_service_pb2.GetChargingAccountInfoRequest(vin=v.config.vin)))
+        self._keep("GetChargingAccountInfo", reply)
         if reply is None or not reply.HasField("charging_account"):
             return None
         acc = reply.charging_account
@@ -277,6 +296,7 @@ class Lucid:
                 charging_service_pb2.GetCdrsRequest(ema_id=ema_id, offset=0, limit=limit)))
             if reply is None:
                 continue
+            self._keep("GetCdrs", reply)
             for cdr in reply.cdr:
                 loc = cdr.location
                 out.append({
@@ -297,6 +317,7 @@ class Lucid:
         reply = await self._call(lambda: self.api._sentry_service.GetEvents(request))
         if reply is None:
             return None
+        self._keep("GetEvents", reply)
         out = []
         for event in reply.events:
             photo = next((m.media_download_url for m in event.media_list if m.media_download_url), None)

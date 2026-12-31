@@ -306,7 +306,7 @@ async function overview(refresh) {
   const place = o.place ? (o.place === 'Home' ? 'At Home' : `At ${esc(o.place)}`) : (o.driving ? 'On the road' : 'Location not named');
   $('#ov-head').innerHTML = `<div><p class="eyebrow">Overview</p><h1>${esc(carName(o.car, s))}</h1>
     <p class="muted" style="margin-top:6px">${place} · ${s.locked ? 'Locked' : 'Unlocked'} · ${doing} · ${Date.now() / 1000 - (s.car_ts || s.ts) > 600 ? `Car last reported ${esc(ago(s.car_ts || s.ts))}` : `Updated ${esc(ago(s.car_ts || s.ts))}`}</p></div>
-    <div class="inline">${statusPill(o.status)}<button class="ghost" data-act="refresh" aria-label="Check the car now">${IC.refresh}</button></div>`;
+    <div class="inline">${statusPill(o.status)}<a class="btn" href="#/car">${IC.car}Everything about the car</a><button class="ghost" data-act="refresh" aria-label="Check the car now">${IC.refresh}</button></div>`;
   $('#ov-banner').innerHTML = problemBanner(o.status) + (o.home_set ? '' : `<div class="banner" style="margin-top:${o.status.state !== 'ok' ? 12 : 0}px"><span class="warn">${IC.pin}</span><div class="grow"><b>Set your home location</b><p class="small muted">So trips and charging can say "Home" and use your home electricity price. Do it while the car is parked at home.</p></div><button data-act="home-here">Car is at home: use this spot</button></div>`);
 
   // battery
@@ -589,6 +589,165 @@ async function health() {
   mountCharts();
 }
 
+
+/* ================================================================== CAR: status, every field, raw data */
+const PERSONAL_KEYS = new Set(['vin', 'latitude', 'longitude', 'email', 'first_name', 'last_name', 'username', 'uid', 'ema_id',
+  'vehicle_id', 'nickname', 'address', 'postal_code', 'auth_id', 'door_plate', 'primary_user_id', 'event_id', 'hmi_event_id',
+  'evse_id', 'plan_id', 'coordinates', 'event_geo_location']);
+const hidePersonal = () => { try { return localStorage.getItem('gv-hide-personal') === '1'; } catch (e) { return !!S.hidePersonal; } };
+function setHidePersonal(on) { S.hidePersonal = on; try { localStorage.setItem('gv-hide-personal', on ? '1' : '0'); } catch (e) { /* in memory only */ } }
+const MASK = '•••';
+
+function fieldValue(f, plain) {
+  const wrap = h => plain ? h.replace(/<[^>]+>/g, '') : h;
+  if (!f.reported) return wrap('<span class="faint">Not reported</span>');
+  if (f.personal && hidePersonal()) return wrap(`<span class="faint">${MASK}</span>`);
+  const v = f.value;
+  if (f.kind === 'enum') return esc(f.text);
+  if (f.kind === 'bool') return v ? 'Yes' : 'No';
+  if (f.kind === 'text') return esc(Array.isArray(v) ? (f.text || '') : v);
+  switch (f.unit) {
+    case 'km': return dist(v, 1);
+    case 'mi': return dist(v * KM, 1);
+    case 'mph': return us() ? `${num(v)} mi per hour` : `${num(v * KM)} km per hour`;
+    case 'kmh': return spd(v);
+    case 'bar': return `${press(v)} ${pU()}`;
+    case 'c': return temp(v);
+    case 'pct': return `${num(v, v % 1 ? 1 : 0)}%`;
+    case 'kwh': return kwh(v, 1);
+    case 'kw': return `${num(v, 1)} kW`;
+    case 'wh': return v >= 1000 ? kwh(v / 1000, 1) : `${num(v)} Wh`;
+    case 'whmi': return effWh(v);
+    case 'amps': return `${num(v)} A`;
+    case 'min': return dur(v * 60);
+    case 'dbm': return `${num(v)} dBm`;
+    case 'cm': return us() ? `${num(v / 30.48)} ft` : `${num(v / 100, 1)} m`;
+    case 'deg': return `${num(v, /itude$/.test(f.path) ? 5 : 0)}°`;
+    case 'time': { const ts = v > 1e12 ? v / 1000 : v; return ts > 1e9 ? esc(when(ts)) : esc(String(v)); }
+  }
+  return esc(typeof v === 'number' ? num(v, Number.isInteger(v) ? 0 : 3) : String(v));
+}
+function fieldTone(f) {
+  if (!f.reported || f.kind !== 'enum') return '';
+  const t = (f.text || '').toLowerCase();
+  if (/(warn|critical|fault|low_charge|battery_health$)/.test(f.path) && /^(on|active|present|yes)/.test(t)) return 'warn';
+  if (/(^|\s)(open|ajar|unlocked|triggered|alarm|close error|failed|fault|error|low)(\s|$)/.test(t) && !/no fault|not |normal|off/.test(t)) return 'warn';
+  return '';
+}
+function carTitle(fields) {
+  const get = p => (fields.find(f => f.path === p && f.reported) || {});
+  const nick = get('config.nickname').value;
+  if (nick && !hidePersonal()) return nick;
+  const model = get('config.model').text, variant = get('config.variant').text;
+  return `Lucid ${model || 'car'}${variant ? ' ' + variant : ''}`;
+}
+function carHead(d, tab) {
+  const fields = d.fields || [];
+  const tabs = [['status', 'Status'], ['all', 'All fields'], ['raw', 'Raw data']];
+  return `<header class="head"><div><p class="eyebrow">Car</p><h1>${esc(fields.length ? carTitle(fields) : 'Your car')}</h1>
+      <p class="muted" style="margin-top:6px">${d.car_ts ? `As the car last reported it, ${esc(ago(d.car_ts))}` : 'Waiting for the first reading'}${d.ts ? ` · checked ${esc(ago(d.ts))}` : ''}</p></div>
+    <div class="inline"><span class="small muted" id="lbl-hide">Hide personal details</span><button class="switch" role="switch" aria-checked="${hidePersonal()}" aria-labelledby="lbl-hide" data-act="hide-personal"></button>
+      <button class="ghost" data-act="refresh" aria-label="Check the car now">${IC.refresh}</button></div></header>
+    <nav class="seg" aria-label="Car views">${tabs.map(([k, label]) => `<a href="#/car${k === 'status' ? '' : '/' + k}" class="segl" aria-current="${tab === k ? 'page' : 'false'}">${label}</a>`).join('')}</nav>`;
+}
+
+async function car(params) {
+  const tab = params[0] || 'status';
+  if (tab === 'raw') return carRaw(params[1]);
+  const d = await api('/api/car');
+  S.units = d.units; S.car = d;
+  if (!d.fields.length) {
+    main.innerHTML = carHead(d, tab) + problemBanner(d.status) + `<section class="card"><p class="empty">Nothing yet. The Car page fills in after the first successful check.</p></section>`;
+    return;
+  }
+  main.innerHTML = carHead(d, tab) + (tab === 'all' ? carAllShell(d) : carStatus(d));
+  if (tab === 'all') carAllList();
+}
+
+function carStatus(d) {
+  const by = {};
+  d.fields.forEach(f => (by[f.section] = by[f.section] || []).push(f));
+  const cards = d.sections.filter(sec => by[sec]).map(sec => {
+    const all = by[sec];
+    let rows = all.filter(f => f.featured != null && f.reported);
+    const extra = [];
+    if (sec === 'Climate') {
+      const seats = all.filter(f => f.path.startsWith('state.hvac.seats.') && f.reported && !/^(off|unknown)/i.test(f.text || ''));
+      if (seats.length) extra.push(['Seats on', seats.map(f => `${esc(f.label.replace(/ (heat|vent)/, m => ' ' + m.trim()))}: ${esc(f.text)}`).join('<br>')]);
+    }
+    if (sec === 'Security') {
+      const why = all.filter(f => /inactive_reason_/.test(f.path) && f.reported && f.value === true)
+        .map(f => f.path.split('inactive_reason_')[1].replace(/_/g, ' ').replace('uod', 'someone left inside').replace('veh occupied', 'someone in the car').replace('creature cmft mode', 'Keep Climate').replace('ota', 'software update').replace('soc', 'battery'));
+      if (why.length) extra.push(['Sentry paused because', esc(why.join(', '))]);
+    }
+    if (!rows.length && !extra.length) return '';
+    const unknown = all.filter(f => f.unknown && !f.decoded && f.reported).length;
+    return `<section class="card"><div class="cardhead"><h2>${esc(sec)}</h2><button class="link small" data-act="car-section" data-section="${esc(sec)}">All ${all.length} fields</button></div>
+      <div class="kv" style="border:0;padding:0">${rows.map(f => `<div><span>${esc(f.label)}</span><span class="${fieldTone(f)}">${fieldValue(f)}</span></div>`).join('')}
+      ${extra.map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join('')}</div>
+      ${unknown ? `<p class="small faint">${unknown} more field${unknown > 1 ? 's' : ''} that python-lucidmotors doesn't name yet, under All fields.</p>` : ''}</section>`;
+  }).join('');
+  return `<div class="cargrid">${cards}</div>`;
+}
+
+function carAllShell(d) {
+  const secs = d.sections.filter(sec => d.fields.some(f => f.section === sec));
+  S.carFilter = S.carFilter || { q: '', section: '', unreported: false };
+  const fl = S.carFilter;
+  return `<section class="card">
+    <div class="fields" style="align-items:flex-end">
+      <div class="field" style="flex:1 1 260px"><label for="car-q">Search</label><input type="text" id="car-q" placeholder="Name, value or path, e.g. tire, open, #31" value="${esc(fl.q)}" autocomplete="off" spellcheck="false"></div>
+      <div class="field" style="flex:0 1 220px"><label for="car-sec">Section</label><select id="car-sec"><option value="">All sections</option>${secs.map(sec => `<option ${fl.section === sec ? 'selected' : ''}>${esc(sec)}</option>`).join('')}</select></div>
+      <div class="inline" style="padding-bottom:6px"><button class="switch" role="switch" id="car-unrep" aria-checked="${fl.unreported}" aria-labelledby="lbl-unrep" data-act="car-unreported"></button><span id="lbl-unrep" class="small muted">Show fields the car didn't report</span></div>
+    </div>
+    <p class="small faint" id="car-count"></p>
+    <div id="car-list"></div>
+    <p class="small faint">Fields marked <span class="badge">unknown</span> aren't named by python-lucidmotors yet (their numbers are where they sit in Lucid's data); <span class="badge">decoded</span> ones Gravitas has worked out. Other replies, like software history and charging records, are under Raw data.</p>
+  </section>`;
+}
+function carAllList() {
+  const d = S.car, fl = S.carFilter, q = fl.q.trim().toLowerCase();
+  const shown = d.fields.filter(f => (fl.unreported || f.reported) && (!fl.section || f.section === fl.section)
+    && (!q || `${f.label} ${f.path} ${fieldValue(f, true)} ${f.section}`.toLowerCase().includes(q)));
+  $('#car-count').textContent = `Showing ${shown.length} of ${d.fields.length} fields${fl.unreported ? '' : ` (${d.fields.filter(f => !f.reported).length} not reported are hidden)`}`;
+  const by = {};
+  shown.forEach(f => (by[f.section] = by[f.section] || []).push(f));
+  $('#car-list').innerHTML = shown.length ? d.sections.filter(sec => by[sec]).map(sec => `
+    <h3 class="fsec">${esc(sec)} <span class="faint small">${by[sec].length}</span></h3>
+    <table class="t ftable"><thead class="sr"><tr><th>Field</th><th>Value</th><th>Path</th></tr></thead><tbody>
+    ${by[sec].map(f => `<tr><td>${esc(f.label)}${f.decoded ? ' <span class="badge" title="Not named by python-lucidmotors; Gravitas decodes it">decoded</span>' : f.unknown ? ' <span class="badge">unknown</span>' : ''}<code class="under">${esc(f.path)}</code></td>
+      <td class="${fieldTone(f)}">${fieldValue(f)}</td><td class="fpath"><code>${esc(f.path)}</code></td></tr>`).join('')}
+    </tbody></table>`).join('') : '<p class="empty">No fields match.</p>';
+}
+
+function maskRaw(v, key) {
+  if (key && PERSONAL_KEYS.has(key)) return MASK;
+  if (Array.isArray(v)) return v.map(x => maskRaw(x));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskRaw(x, k)]));
+  return v;
+}
+function jsonHtml(text) {
+  return esc(text).replace(/(&quot;(?:[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\b|\b(true|false|null)\b/g,
+    (m, str, colon, numv, lit) => str ? `<span class="${colon ? 'jk' : 'js'}">${str}</span>${colon || ''}` : numv ? `<span class="jn">${numv}</span>` : `<span class="jb">${lit}</span>`);
+}
+async function carRaw(call) {
+  const d = await api(`/api/raw${call ? `?call=${encodeURIComponent(call)}` : ''}`);
+  if (!S.car) { try { S.car = await api('/api/car'); } catch (e) { S.car = { fields: [] }; } }
+  const data = d.data == null ? null : (hidePersonal() ? maskRaw(d.data) : d.data);
+  const text = data == null ? '' : JSON.stringify(data, null, 2);
+  S.rawText = text; S.rawCall = d.call;
+  main.innerHTML = carHead({ ...S.car, ts: d.ts || S.car.ts }, 'raw') + `
+    <section class="card">
+      <div class="fields" style="align-items:flex-end">
+        <div class="field" style="flex:0 1 280px"><label for="raw-call">Reply</label><select id="raw-call">${d.calls.map(c => `<option value="${c.call}" ${c.call === d.call ? 'selected' : ''} ${c.ts ? '' : 'disabled'}>${esc(c.label)}${c.ts ? '' : ' (none yet)'}</option>`).join('')}</select></div>
+        <div class="inline" style="padding-bottom:2px"><button data-act="raw-copy" ${text ? '' : 'disabled'}>Copy</button><button data-act="raw-download" ${text ? '' : 'disabled'}>${IC.down}Download .json</button></div>
+      </div>
+      <p class="small muted">${data == null ? 'Nothing received yet for this reply.' : `<code>${esc(d.call)}</code>, received ${esc(ago(d.ts))} · ${num(text.length / 1024, 1)} KB${hidePersonal() ? ' · personal details hidden' : ''}`}</p>
+      ${text ? `<pre class="json" tabindex="0" aria-label="Raw reply">${jsonHtml(text)}</pre>` : ''}
+      <p class="small faint">Exactly what Lucid sent, as JSON. Fields python-lucidmotors doesn't name show as <code>#number</code>. Sentry photo links are always hidden because they open without a password. Your Lucid sign-in reply isn't kept at all, because it holds your login tokens.</p>
+    </section>`;
+}
+
 /* ================================================================== ALERTS */
 const ALERT_NUMS = { low_below: [1, 90, 'Battery percent'], plugin_below: [1, 100, 'Plug-in reminder percent'],
   unlocked_minutes: [1, 240, 'Minutes unlocked'], open_minutes: [1, 240, 'Minutes open'] };
@@ -825,6 +984,16 @@ const ACTIONS = {
   },
   async recalc() { if (!confirm('Recalculate the cost of past trips and charging with these prices? Costs you typed in stay as they are.')) return; await post('/api/recalculate'); toast('Done'); },
   async copy(el) { try { await navigator.clipboard.writeText(el.dataset.text); toast('Copied'); } catch (e) { toast('Copy it by hand: ' + el.dataset.text); } },
+  'hide-personal'(el) { setHidePersonal(el.getAttribute('aria-checked') !== 'true'); render(); },
+  'car-section'(el) { S.carFilter = { q: '', section: el.dataset.section, unreported: false }; location.hash = '#/car/all'; },
+  'car-unreported'(el) { const on = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', on); S.carFilter.unreported = on; carAllList(); },
+  async 'raw-copy'() { try { await navigator.clipboard.writeText(S.rawText); toast('Copied'); } catch (e) { toast("Couldn't copy: select the text and copy it instead"); } },
+  'raw-download'() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([S.rawText], { type: 'application/json' }));
+    a.download = `gravitas-${S.rawCall}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  },
 };
 main.addEventListener('click', e => {
   const a = e.target.closest('[data-act]');
@@ -858,8 +1027,13 @@ main.addEventListener('submit', e => {
   const f = e.target;
   if (f.dataset.form && FORMS[f.dataset.form]) { e.preventDefault(); FORMS[f.dataset.form](f); }
 });
+main.addEventListener('input', e => {
+  if (e.target.id === 'car-q') { S.carFilter.q = e.target.value; carAllList(); }
+});
 main.addEventListener('change', e => {
   const el = e.target;
+  if (el.id === 'car-sec') { S.carFilter.section = el.value; carAllList(); return; }
+  if (el.id === 'raw-call') { location.hash = `#/car/raw/${el.value}`; return; }
   if (el.id === 'month') { S.chargeMonth = el.value; if (location.hash.startsWith('#/charging/')) location.hash = '#/charging'; else render(); return; }
   if (el.dataset.setting) {
     if (el.dataset.setting === 'ntfy_token' && !el.value.trim()) return;
@@ -871,7 +1045,7 @@ main.addEventListener('change', e => {
 });
 
 /* ================================================================== router */
-const PAGES = { '': overview, trips, charging, health, alerts, settings };
+const PAGES = { '': overview, car, trips, charging, health, alerts, settings };
 async function render(refresh) {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const page = PAGES[parts[0]] ? parts[0] : '';
@@ -885,7 +1059,7 @@ async function render(refresh) {
   try { await PAGES[page](page === '' ? refresh && !changed : parts.slice(1)); }
   catch (e) { main.innerHTML = `<div class="banner bad" role="alert"><span class="bad">${IC.alert}</span><div class="grow"><b>Couldn't load this page</b><p class="small muted">${esc(e.message)}</p></div><button data-act="refresh">Try again</button></div>`; }
   main.classList.remove('loading');
-  document.title = `${{ '': 'Overview', trips: 'Trips', charging: 'Charging', health: 'Health', alerts: 'Alerts', settings: 'Settings' }[page]} · Gravitas`;
+  document.title = `${{ '': 'Overview', car: 'Car', trips: 'Trips', charging: 'Charging', health: 'Health', alerts: 'Alerts', settings: 'Settings' }[page]} · Gravitas`;
 }
 window.addEventListener('hashchange', () => render());
 document.getElementById('host').textContent = location.host;
