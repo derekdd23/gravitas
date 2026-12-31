@@ -671,6 +671,24 @@ function carStatus(d) {
     const all = by[sec];
     let rows = all.filter(f => f.featured != null && f.reported);
     const extra = [];
+    // keep the cards short: one line for doors and windows when they're all closed, and resting values out of the way
+    const closed = (paths, word) => {
+      const fs = rows.filter(f => paths.some(p => f.path === p));
+      if (fs.length > 1 && fs.every(f => /closed/i.test(f.text || ''))) {
+        rows = rows.filter(f => !fs.includes(f));
+        extra.push([word, 'All closed']);
+      }
+    };
+    if (sec === 'Doors and body') {
+      closed(['state.body.front_left_door', 'state.body.front_right_door', 'state.body.rear_left_door', 'state.body.rear_right_door',
+        'state.body.front_cargo', 'state.body.rear_cargo'], 'Doors');
+      closed(['state.body.window_position.left_front', 'state.body.window_position.right_front',
+        'state.body.window_position.left_rear', 'state.body.window_position.right_rear'], 'Windows');
+    }
+    const ALWAYS = /^state\.(hvac\.power|body\.door_locks|alarm\.status|sentry_state\.enablement_state|charging\.charge_state|power|gear_position|drive_mode)$/;
+    const resting = f => f.kind === 'enum' && !ALWAYS.test(f.path) && /^(off|idle|none|no request|no message|blank no message|default|inactive|normal|disabled|not active.*|any)$/i.test(f.text || '');
+    const quiet = rows.filter(resting);
+    rows = rows.filter(f => !resting(f));
     if (sec === 'Climate') {
       const seats = all.filter(f => f.path.startsWith('state.hvac.seats.') && f.reported && !/^(off|unknown)/i.test(f.text || ''));
       if (seats.length) extra.push(['Seats on', seats.map(f => `${esc(f.label.replace(/ (heat|vent)/, m => ' ' + m.trim()))}: ${esc(f.text)}`).join('<br>')]);
@@ -680,11 +698,12 @@ function carStatus(d) {
         .map(f => f.path.split('inactive_reason_')[1].replace(/_/g, ' ').replace('uod', 'someone left inside').replace('veh occupied', 'someone in the car').replace('creature cmft mode', 'Keep Climate').replace('ota', 'software update').replace('soc', 'battery'));
       if (why.length) extra.push(['Sentry paused because', esc(why.join(', '))]);
     }
-    if (!rows.length && !extra.length) return '';
+    if (!rows.length && !extra.length && !quiet.length) return '';
     const unknown = all.filter(f => f.unknown && !f.decoded && f.reported).length;
     return `<section class="card"><div class="cardhead"><h2>${esc(sec)}</h2><button class="link small" data-act="car-section" data-section="${esc(sec)}">All ${all.length} fields</button></div>
       <div class="kv" style="border:0;padding:0">${rows.map(f => `<div><span>${esc(f.label)}</span><span class="${fieldTone(f)}">${fieldValue(f)}</span></div>`).join('')}
       ${extra.map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join('')}</div>
+      ${quiet.length ? `<p class="small faint">Off or idle: ${quiet.map(f => esc(f.label)).join(', ')}.</p>` : ''}
       ${unknown ? `<p class="small faint">${unknown} more field${unknown > 1 ? 's' : ''} that python-lucidmotors doesn't name yet, under All fields.</p>` : ''}</section>`;
   }).join('');
   return `<div class="cargrid">${cards}</div>`;

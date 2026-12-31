@@ -157,6 +157,10 @@ _add([("config.ea_subscription.name", "Electrify America plan", None),
 # a few fields outside the Status page that still deserve plain labels
 LABELS = {
     "state.#31.#1": "Unknown (next to the decoded range fields)",
+    **{f"state.chassis.{kind}_{side}_{end}": f"{what}, {end} {side}"
+       for kind, what in (("soft_warn", "Low tire warning"), ("hard_warn", "Very low tire warning"),
+                          ("sensor_defective", "Tire sensor fault"))
+       for side in ("left", "right") for end in ("front", "rear")},
     "config.charging_accounts[].created_at_epoch_sec": "Account opened",
     "config.charging_accounts[].expiry_on_epoch_sec": "Account expires",
 }
@@ -165,7 +169,7 @@ LABELS = {
 ACRONYMS = {"ac": "AC", "dc": "DC", "lte": "LTE", "usb": "USB", "ota": "OTA", "hvac": "HVAC", "gps": "GPS", "ea": "EA",
             "pnc": "Plug & Charge", "wifi": "Wi-Fi", "soc": "SoC", "mpb": "MPB", "id": "ID", "vin": "VIN", "ev": "EV",
             "bmu": "BMU", "tcu": "modem", "uod": "occupant detection", "rssi": "signal", "ccs": "CCS", "nacs": "NACS",
-            "ui": "UI", "rwd": "RWD", "awd": "AWD"}
+            "ui": "UI", "rwd": "RWD", "awd": "AWD", "3g": "3G", "4g": "4G", "5g": "5G"}
 
 
 def _humanize(name):
@@ -189,7 +193,7 @@ def _enum_text(enum_type, number):
         _ENUM_PREFIX[enum_type.full_name] = prefix
     value = enum_type.values_by_number.get(number)
     if value is None:
-        return f"Unknown value {number}"
+        return f"Unnamed value {number}"
     prefix = _ENUM_PREFIX[enum_type.full_name]
     own = re.sub(r"(?<!^)(?=[A-Z])", "_", enum_type.name).upper() + "_"
     name = value.name[len(prefix):] if value.name.startswith(prefix) else value.name
@@ -239,6 +243,13 @@ def _entry(path, value, kind, reported, unknown=False, text=None):
                                      _humanize(base.rsplit(".", 1)[-1].replace("[]", "")))
     if unit is None:
         unit = _unit_guess(base, kind)
+    if text and kind == "enum":
+        low, lab = text.lower(), label.lower()
+        if low.startswith(lab + " ") and len(text) > len(label) + 1:          # "Sentry USB drive connected"
+            text = text[len(label) + 1:]
+        elif re.match(r"^(state|status) \S", low):                           # "State idle"
+            text = text.split(" ", 1)[1]
+        text = text[:1].upper() + text[1:]
     return {"path": path, "section": _section(base), "label": label, "value": value, "text": text, "kind": kind,
             "unit": unit, "reported": reported, "unknown": unknown, "decoded": unknown and base in _F,
             "featured": order, "personal": _is_personal(path)}
