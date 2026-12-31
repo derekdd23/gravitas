@@ -133,7 +133,7 @@ _add([("state.chassis.software_version", "Installed version", None),
       ("state.software_update.install_duration_minutes", "Install takes", "min")])
 _add([("state.cloud_connection", "Connected to Lucid", None), ("state.last_updated_ms", "Car last reported", "time"),
       ("state.tcu_internet.lte_status", "Mobile data", None), ("state.tcu_internet.lte_type", "Mobile network", None),
-      ("state.tcu_internet.lte_rssi", "Mobile signal (modem scale, 31 is best)", None), ("state.tcu_internet.wifi_status", "Wi-Fi", None),
+      ("state.tcu_internet.lte_rssi", "Mobile signal (modem scale, 31 is best)", "plain"), ("state.tcu_internet.wifi_status", "Wi-Fi", None),
       ("state.tcu_internet.wifi_rssi", "Wi-Fi signal", "dbm"), ("state.tcu", "Modem", None),
       ("state.low_power_mode_status", "Low power mode", None)])
 _add([("state.gps.location.latitude", "Latitude", "deg"), ("state.gps.location.longitude", "Longitude", "deg"),
