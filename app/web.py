@@ -90,7 +90,8 @@ def make_app(ctx):
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "same-origin")
+        # map tile servers (OpenStreetMap's) need to see which site asks for tiles
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         return response
 
     app = web.Application(middlewares=[auth])
@@ -140,8 +141,9 @@ def make_app(ctx):
         return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-cache"})
 
     async def config(request):
+        tiles, credit, darken = settings.map_style()
         return web.json_response({"units": settings["units"], "currency": settings["currency"],
-                                  "map_tiles": settings["map_tiles"], "map_attribution": settings["map_attribution"],
+                                  "map_tiles": tiles, "map_attribution": credit, "map_darken": darken,
                                   "version": ctx.version, "signed_in": bool(settings.secret("lucid_username"))})
 
     async def healthz(request):

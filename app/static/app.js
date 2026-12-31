@@ -2,7 +2,7 @@
 /* Gravitas web page. Plain JavaScript, no build step. */
 
 const S = { units: 'us', charts: {}, maps: [], timer: null, page: null, ov: null, trips: null,
-  cfg: { currency: '$', map_tiles: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', map_attribution: '&copy; OpenStreetMap &copy; CARTO' } };
+  cfg: { currency: '$', map_tiles: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', map_attribution: '&copy; OpenStreetMap contributors', map_darken: true } };
 const KM = 1.609344;
 const main = document.getElementById('main');
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -221,7 +221,9 @@ window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer
 function makeMap(el) {
   if (!window.L) { el.innerHTML = '<p class="empty" style="padding:16px">The map couldn\'t load (no internet in this browser?).</p>'; return null; }
   const map = L.map(el, { zoomControl: true, attributionControl: true, scrollWheelZoom: false });
-  L.tileLayer(S.cfg.map_tiles, { attribution: S.cfg.map_attribution, maxZoom: 19, subdomains: 'abcd' }).addTo(map);
+  el.classList.toggle('map-darken', !!S.cfg.map_darken);
+  L.tileLayer(S.cfg.map_tiles, { attribution: S.cfg.map_attribution, maxZoom: 19, subdomains: 'abcd',
+    referrerPolicy: 'strict-origin-when-cross-origin' }).addTo(map);
   S.maps.push(map);
   return map;
 }
@@ -912,7 +914,8 @@ async function settings() {
       <div class="inline">${browserTz && browserTz !== cfg.timezone ? `<button class="ghost" data-act="use-browser-tz" data-tz="${esc(browserTz)}">Use this device's time zone (${esc(browserTz)})</button>` : ''}${cfg.app_url !== location.origin ? `<button class="ghost" data-act="use-this-address">Use ${esc(location.origin)} as the address</button>` : ''}</div>
       <details><summary class="small faint" style="cursor:pointer">Map style</summary>
         <div class="fields" style="margin-top:12px">
-          ${field(cfg, 'map_tiles', 'Map tiles address', cfg.map_tiles, { type: 'url', style: 'flex:1 1 100%', help: 'Any map tile address with {z}, {x} and {y} in it.' })}
+          ${field(cfg, 'carto_key', 'CARTO key (optional)', cfg.carto_key, { type: 'text', style: 'flex:1 1 100%', help: 'For CARTO\'s dark map instead of OpenStreetMap\'s. Free, no account: <a href="https://carto.com/basemaps/apikey/" target="_blank" rel="noopener">carto.com/basemaps/apikey</a>. Used only while the tiles address below is the default.' })}
+          ${field(cfg, 'map_tiles', 'Map tiles address', cfg.map_tiles, { type: 'url', style: 'flex:1 1 100%', help: 'Any map tile address with {z}, {x} and {y} in it. OpenStreetMap\'s tiles are shown darkened to match the page.' })}
           ${field(cfg, 'map_attribution', 'Map credit', cfg.map_attribution, { type: 'text', style: 'flex:1 1 100%', help: 'Shown in the corner of maps. Links are allowed.' })}
         </div></details>
     </section>

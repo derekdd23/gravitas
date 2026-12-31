@@ -222,3 +222,6 @@ pre.json .jk { color: #9CC2FF; } pre.json .js { color: #A8E0BC; } pre.json .jn {
   .banner .grow { flex: 1 1 calc(100% - 40px); }
   .banner > button, .banner > a.btn { margin-left: 36px; }
 }
+
+/* OpenStreetMap's tiles are light; darken them to match the page (labels stay readable) */
+.map-darken .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%) saturate(60%); }

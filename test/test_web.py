@@ -110,7 +110,12 @@ async def main():
         check("sign out from the page", r.status == 200 and ctx.lucid.state == "no_password"
               and not ctx.settings.secret("lucid_username"))
         r = await client.get("/api/config")
-        check("map settings reach the page", "basemaps" in (await r.json())["map_tiles"])
+        cfg = await r.json()
+        check("map: OpenStreetMap by default, darkened", "tile.openstreetmap.org" in cfg["map_tiles"] and cfg["map_darken"])
+        await client.post("/api/settings", json={"carto_key": "abc123"})
+        cfg = await (await client.get("/api/config")).json()
+        check("map: CARTO's dark map with a key", cfg["map_tiles"].endswith("?key=abc123") and not cfg["map_darken"], cfg["map_tiles"])
+        check("page lets the tile server see which site asks", r.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin")
     finally:
         await ctx.lucid._close()
         await client.close()

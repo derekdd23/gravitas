@@ -21,9 +21,12 @@ from functools import lru_cache
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo, available_timezones
 
-DEFAULT_TILES = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-DEFAULT_TILE_CREDIT = ('&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> '
-                       '&copy; <a href="https://carto.com/attributions">CARTO</a>')
+DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+DEFAULT_TILE_CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+# with a free CARTO key (carto.com/basemaps/apikey) the default map is CARTO's dark one instead
+CARTO_TILES = "https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key="
+CARTO_CREDIT = ('&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors '
+                '&copy; <a href="https://carto.com/attributions">CARTO</a>')
 REGIONS = {"us": "United States and Canada", "eu": "Europe", "me": "Middle East", "sa": "Saudi Arabia"}
 
 
@@ -98,6 +101,7 @@ DEFAULTS = {
     "lucid_vin": "",
     "map_tiles": DEFAULT_TILES,
     "map_attribution": DEFAULT_TILE_CREDIT,
+    "carto_key": "",
 }
 
 LIMITS = {
@@ -141,6 +145,7 @@ ENV = {
     "lucid_vin": "LUCID_VIN",
     "map_tiles": "MAP_TILE_URL",
     "map_attribution": "MAP_ATTRIBUTION",
+    "carto_key": "CARTO_KEY",
 }
 ALERT_ENV = {key: "ALERT_" + key.upper() for key, _, _ in ALERTS}
 # secret -> environment variable that gives its starting value
@@ -224,6 +229,8 @@ def _clean(key, value):
         if not text:
             return DEFAULT_TILES
         return text[:500] if re.match(r"^https?://\S+$", text) and "{z}" in text else None
+    if key == "carto_key":
+        return "".join(ch for ch in text if ch.isalnum() or ch in "-_.")[:200]
     if key == "map_attribution":
         return safe_credit(text[:500]) if text else DEFAULT_TILE_CREDIT
     if key == "app_url":
@@ -508,6 +515,13 @@ class Settings:
         start, end = self.values["offpeak_start"], self.values["offpeak_end"]
         night = (start <= hour < end) if start < end else (hour >= start or hour < end)
         return self.values["offpeak_rate"] if night else self.values["home_rate"]
+
+    def map_style(self):
+        """(tiles, credit, darken): the map the page draws. OpenStreetMap's tiles are light, so the page darkens them."""
+        tiles, credit = self.values["map_tiles"], self.values["map_attribution"]
+        if tiles == DEFAULT_TILES and self.values["carto_key"]:
+            return CARTO_TILES + self.values["carto_key"], CARTO_CREDIT, False
+        return tiles, credit, "tile.openstreetmap.org" in tiles
 
     def money(self, amount):
         return f"{self.values['currency']}{amount:,.2f}"

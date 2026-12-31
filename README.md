@@ -137,7 +137,8 @@ the `.env` value. Restart Gravitas after editing `.env`.
 | `WEB_PORT`, `DATA_PATH` | `8790`, `./data` | Port and data folder (used by `docker-compose.yml`; these two can't be changed on the page) |
 | `WEB_PASSWORD`, `WEB_USERNAME` | none, `gravitas` | Ask for a password before showing the page |
 | `RESET_WEB_PASSWORD` | | Set to `yes` and restart to remove a page password you forgot, then take it out |
-| `MAP_TILE_URL`, `MAP_ATTRIBUTION` | CARTO dark | A different map style |
+| `MAP_TILE_URL`, `MAP_ATTRIBUTION` | OpenStreetMap, darkened | A different map style |
+| `CARTO_KEY` | | A free [CARTO key](https://carto.com/basemaps/apikey/) for CARTO's dark map instead |
 
 **Electricity and money**
 
@@ -201,8 +202,8 @@ can't be read are ignored with a note in the log.
   - ntfy, only if you set up alerts. You can use your own ntfy server.
   - OpenStreetMap, which receives the start and end points of trips to name places.
     You can turn this off in Settings.
-  - The browser loads the map tiles (CARTO), fonts (Google Fonts) and the map library
-    (jsDelivr).
+  - The browser loads the map tiles (OpenStreetMap, or CARTO with a key), fonts (Google Fonts)
+    and the map library (jsDelivr).
 - If more than one person can reach the page, turn on the page password: without it,
   anyone on your network can see where the car is and change the settings.
 
