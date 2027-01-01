@@ -391,7 +391,7 @@ async function overview(refresh) {
   const occ = s.living === 'disabled' ? chip('Occupant detection', 'Off in car settings', 'warn')
     : (['level_1_warning', 'level_2_warning', 'level_3_warning'].includes(s.living) || ['stage_1', 'stage_2', 'stage_3'].includes(s.occupant)) ? chip('Occupant detection', 'Warning: someone inside?', 'bad')
     : chip('Occupant detection', 'On', 'good');
-  $('#ov-security').innerHTML = `<div class="cardhead"><h2 id="sec">Security</h2><span class="small faint">Read from the car, never changed by this app · <a href="#/car/3d">See it in 3D →</a></span></div>
+  $('#ov-security').innerHTML = `<div class="cardhead"><h2 id="sec">Security</h2><span class="small faint">Read from the car, never changed by this app · <a href="#/3d">See it in 3D →</a></span></div>
     <ul class="chips">
       ${s.locked ? chip('Doors', 'Locked', 'good') : chip('Doors', 'Unlocked', 'warn')}
       ${alarm}
@@ -670,7 +670,7 @@ function carTitle(fields) {
 }
 function carHead(d, tab) {
   const fields = d.fields || [];
-  const tabs = [['status', 'Status'], ['3d', '3D view'], ['all', 'All fields'], ['raw', 'Raw data']];
+  const tabs = [['status', 'Status'], ['all', 'All fields'], ['raw', 'Raw data']];
   return `<header class="head"><div><p class="eyebrow">Car</p><h1>${esc(fields.length ? carTitle(fields) : 'Your car')}</h1>
       <p class="muted" style="margin-top:6px">${d.car_ts ? `As the car last reported it, ${esc(ago(d.car_ts))}` : 'Waiting for the first reading'}${d.ts ? ` · checked ${esc(ago(d.ts))}` : ''}</p></div>
     <div class="inline"><span class="small muted" id="lbl-hide">Hide personal details</span><button class="switch" role="switch" aria-checked="${hidePersonal()}" aria-labelledby="lbl-hide" data-act="hide-personal"></button>
@@ -681,7 +681,7 @@ function carHead(d, tab) {
 async function car(params) {
   const tab = params[0] || 'status';
   if (tab === 'raw') return carRaw(params[1]);
-  if (tab === '3d') return car3dTab();
+  if (tab === '3d') { location.hash = '#/3d'; return; }   // old link
   const d = await api('/api/car');
   S.units = d.units; S.car = d;
   if (!d.fields.length) {
@@ -692,13 +692,17 @@ async function car(params) {
   if (tab === 'all') carAllList();
 }
 
-async function car3dTab() {
-  const [d, o] = await Promise.all([api('/api/car'), api('/api/overview')]);
-  S.units = o.units; S.car = d; S.ov = o;
-  main.innerHTML = carHead(d, '3d') + (o.s
+/* ================================================================== 3D VIEW */
+async function view3d() {
+  const o = await api('/api/overview');
+  S.units = o.units; S.ov = o;
+  const s = o.s;
+  main.innerHTML = `<header class="head"><div><p class="eyebrow">3D view</p><h1>${esc(carName(o.car, s))}</h1>
+      <p class="muted" style="margin-top:6px">${s && s.car_ts ? `As the car last reported it, ${esc(ago(s.car_ts))}` : 'Waiting for the first reading'}</p></div>
+    <button class="ghost" data-act="refresh" aria-label="Check the car now">${IC.refresh}</button></header>` + (s
     ? `<section class="card c3-card" aria-label="3D view of your car"><div id="c3-mount"></div></section>`
-    : problemBanner(d.status) + `<section class="card"><p class="empty">The 3D view appears after the first successful check.</p></section>`);
-  if (!o.s) return;
+    : problemBanner(o.status) + `<section class="card"><p class="empty">The 3D view appears after the first successful check.</p></section>`);
+  if (!s) return;
   showCar3d(o);
   S.c3timer = setInterval(async () => {
     if (document.hidden || !S.car3d) return;
@@ -1113,7 +1117,7 @@ main.addEventListener('change', e => {
 });
 
 /* ================================================================== router */
-const PAGES = { '': overview, car, trips, charging, health, alerts, settings };
+const PAGES = { '': overview, car, '3d': view3d, trips, charging, health, alerts, settings };
 async function render(refresh) {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const page = PAGES[parts[0]] ? parts[0] : '';
@@ -1128,7 +1132,7 @@ async function render(refresh) {
   try { await PAGES[page](page === '' ? refresh && !changed : parts.slice(1)); }
   catch (e) { main.innerHTML = `<div class="banner bad" role="alert"><span class="bad">${IC.alert}</span><div class="grow"><b>Couldn't load this page</b><p class="small muted">${esc(e.message)}</p></div><button data-act="refresh">Try again</button></div>`; }
   main.classList.remove('loading');
-  document.title = `${{ '': 'Overview', car: 'Car', trips: 'Trips', charging: 'Charging', health: 'Health', alerts: 'Alerts', settings: 'Settings' }[page]} · Gravitas`;
+  document.title = `${{ '': 'Overview', car: 'Car', '3d': '3D view', trips: 'Trips', charging: 'Charging', health: 'Health', alerts: 'Alerts', settings: 'Settings' }[page]} · Gravitas`;
 }
 window.addEventListener('hashchange', () => render());
 document.getElementById('host').textContent = location.host;

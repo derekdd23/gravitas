@@ -15,8 +15,9 @@ It is **read-only**: it never unlocks, wakes, opens or changes anything on the c
 
 | Page | What's on it |
 |---|---|
-| **Car** | Everything the car reports: Status cards with plain labels and units; a 3D view of a generic car in your paint, trim, wheels, interior and seat layout, showing open doors, windows, frunk and liftgate, the charge cable, lights, folded mirrors, heated or cooled seats and ride height (drag to turn it, tap a part for details); a searchable list of every field (including ones python-lucidmotors doesn't name yet), and the raw reply of each call as JSON, with a switch to hide personal details |
+| **Car** | Everything the car reports: Status cards with plain labels and units, a searchable list of every field (including ones python-lucidmotors doesn't name yet), and the raw reply of each call as JSON, with a switch to hide personal details |
 | **Overview** | Battery and range, the range at your real driving, range held back by the cold, your efficiency, live battery power, locks, doors and windows, Sentry (and why it's paused), Keep Climate, lights left on, a map of where the car is, tire pressures, recent alerts |
+| **3D view** | A generic car in your paint, trim, wheels, interior and seat layout, showing open doors, windows, frunk and liftgate, the charge cable, lights, folded mirrors, heated or cooled seats and ride height. Drag to turn it, tap a part for details |
 | **Trips** | Every drive is recorded automatically, with a map, speed and power charts, energy used, efficiency and cost. A wrong trip can be deleted |
 | **Charging** | Every session, with energy added, power curve, cost, home versus public, and your charging accounts |
 | **Health & trends** | Battery health, efficiency by day and month, tire pressures over 30 days, software updates and release notes |
