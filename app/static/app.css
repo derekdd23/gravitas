@@ -225,3 +225,23 @@ pre.json .jk { color: #9CC2FF; } pre.json .js { color: #A8E0BC; } pre.json .jn {
 
 /* OpenStreetMap's tiles are light; darken them to match the page (labels stay readable) */
 .map-darken .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%) saturate(60%); }
+
+/* 3D car */
+.c3-wrap { position: relative; }
+.c3-stage { position: relative; height: 420px; border-radius: 12px; overflow: hidden; background: radial-gradient(120% 95% at 45% 30%, #262b33 0%, #171a1f 62%, #121418 100%); }
+.c3-canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+.c3-canvas:active { cursor: grabbing; }
+.c3-hint { position: absolute; left: 14px; bottom: 10px; margin: 0; color: var(--text2); pointer-events: none; }
+.c3-tools { position: absolute; left: 12px; top: 12px; display: flex; gap: 6px; }
+.c3-tools button, .c3-parts button { min-height: 34px; padding: 6px 12px; font-size: 13px; }
+.c3-tools button { background: rgba(23, 26, 31, .82); }
+.c3-tools button[aria-pressed="true"], .c3-parts button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.c3-info { position: absolute; right: 12px; top: 12px; width: 280px; max-height: calc(100% - 24px); overflow: auto; background: rgba(20, 23, 28, .9); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.c3-info h3 { margin: 0 0 10px; font-size: 15px; }
+.c3-info .kv { gap: 6px; padding-top: 10px; font-size: 13px; }
+.c3-info p { margin: 10px 0 0; }
+.c3-parts { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 760px) {
+  .c3-stage { height: 300px; }
+  .c3-info { position: static; width: auto; max-height: none; margin-top: 10px; background: var(--raised); }
+}

@@ -16,7 +16,7 @@ It is **read-only**: it never unlocks, wakes, opens or changes anything on the c
 | Page | What's on it |
 |---|---|
 | **Car** | Everything the car reports: Status cards with plain labels and units, a searchable list of every field (including ones python-lucidmotors doesn't name yet), and the raw reply of each call as JSON, with a switch to hide personal details |
-| **Overview** | Battery and range, the range at your real driving, range held back by the cold, your efficiency, live battery power, locks, doors and windows, Sentry (and why it's paused), Keep Climate, lights left on, a map of where the car is, tire pressures, recent alerts |
+| **Overview** | A 3D model of your car in its paint, trim, wheels, interior and seat layout, showing open doors, windows, frunk and liftgate, the charge cable, lights, folded mirrors, heated or cooled seats and ride height. Drag to turn it, tap a part for details. Battery and range, the range at your real driving, range held back by the cold, your efficiency, live battery power, locks, doors and windows, Sentry (and why it's paused), Keep Climate, lights left on, a map of where the car is, tire pressures, recent alerts |
 | **Trips** | Every drive is recorded automatically, with a map, speed and power charts, energy used, efficiency and cost. A wrong trip can be deleted |
 | **Charging** | Every session, with energy added, power curve, cost, home versus public, and your charging accounts |
 | **Health & trends** | Battery health, efficiency by day and month, tire pressures over 30 days, software updates and release notes |
@@ -252,6 +252,7 @@ app/            the app: Python, aiohttp and SQLite, with a plain HTML and JavaS
   main.py       starts everything: the check loop and occasional extra reads
   lucid.py      sign-in, token refresh and the read-only calls to Lucid
   snapshot.py   turns Lucid's data into plain values, including fields the library doesn't name yet
+  static/car3d.js  the 3D car, drawn in code with three.js (no model files)
   tracker.py    detects trips and charging sessions, and decides when to alert
   notify.py     ntfy alerts and place names (your saved places first, then OpenStreetMap)
   fields.py     every field of Lucid's replies, labelled and grouped, and the raw view (Car page)
@@ -296,3 +297,12 @@ measured at the charge port, so it includes charging losses.
 ## License
 
 [MIT](LICENSE)
+
+## Third-party code
+
+`app/static/vendor/three-*.min.js` is a trimmed copy of [three.js](https://threejs.org) (MIT licence), holding only
+what the 3D car uses. `tools/vendor-three.sh` rebuilds it: change the version in the import line of
+`app/static/car3d.js` and run the script. Leaflet and the fonts load from their CDNs.
+
+The 3D car is a generic, stylised shape coloured from your car's settings. It is not a copy of Lucid's design,
+and the colours are approximate.

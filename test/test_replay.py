@@ -68,12 +68,37 @@ async def through_the_loop(data_dir):
     return ok, modes
 
 
+def looks():
+    """What the 3D car needs: the car's look, seats and the new live details."""
+    from google.protobuf.json_format import ParseDict
+    from lucidmotors.gen import vehicle_state_service_pb2 as V
+    from app.snapshot import car_info, snapshot
+    v = ParseDict({"vehicle_id": "x", "config": {
+        "model": "MODEL_GRAVITY", "paint_color": "PAINT_COLOR_STELLAR_WHITE", "interior": "INTERIOR_TAHOE", "look": "LOOK_STEALTH",
+        "roof": "ROOF_TYPE_METAL", "rear_seat_config": "REAR_SEAT_CONFIG_6_SEAT", "wheels": "WHEELS_SPORT_STEALTH",
+        "front_seats_heating": "FRONT_SEATS_HEATING_AVAILABLE", "front_seats_ventilation": "FRONT_SEATS_VENTILATION_UNAVAILABLE",
+        "heated_steering_wheel": "HEATED_STEERING_WHEEL_AVAILABLE", "country_code": "GB"},
+        "state": {"body": {"front_left_mirror_fold_state": "MIRROR_FOLD_STATE_FOLDED_IN",
+                           "front_right_mirror_fold_state": "MIRROR_FOLD_STATE_FOLDED_OUT"},
+                  "hvac": {"steering_heater_level": "STEERING_WHEEL_HEATER_LEVEL_3"}}}, V.Vehicle())
+    c, s = car_info(v), snapshot(v)
+    check("car look: paint, interior, trim, roof, seats, wheels",
+          (c["paint"], c["interior"], c["look"], c["roof"], c["seats"], c["wheels"])
+          == ("stellar_white", "tahoe", "stealth", "metal", "6_seat", "sport_stealth"), c)
+    check("car look: seat heating and cooling the car has",
+          c["features"] == {"front_heat": True, "front_cool": False, "rear_heat": False, "wheel_heat": True}, c["features"])
+    check("car look: right-hand drive from the country, country itself not kept", c["drive_side"] == "right" and "country_code" not in c)
+    check("mirrors and steering wheel heat", s["mirrors"] == ["folded_in", "folded_out"] and s["wheel_heat"] == "3",
+          (s["mirrors"], s["wheel_heat"]))
+
+
 def main():
     ctx, sent = asyncio.run(run(tempfile.mkdtemp()))
     check("every mode has a check interval", set(ctx.modes_seen) >= {"driving", "charging", "asleep"}
           and ctx.modes_seen["driving"] == ctx.settings["poll_drive"] and ctx.modes_seen["charging"] == ctx.settings["poll_charge"],
           ctx.modes_seen)
     ok, modes = asyncio.run(through_the_loop(tempfile.mkdtemp()))
+    looks()
     check("the reading loop gets through a drive and a charge", ok is True and {"driving", "charging"} <= modes, (ok, modes))
     db = ctx.db
     fmt = lambda ts: datetime.fromtimestamp(ts, sample.TZ).strftime("%H:%M")

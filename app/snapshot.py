@@ -279,6 +279,7 @@ def snapshot(vehicle, now=None):
         "occupant": _enum(body.get("unattended_occupant_detection_status"), "UNATTENDED_OCCUPANT_DETECTION_STATUS_"),
         "living": _enum(body.get("living_object_detection_status"), "LIVING_OBJECT_DETECTION_STATUS_"),
         "ride_height": _enum(body.get("ride_height_status"), "RIDE_HEIGHT_STATUS_"),
+        "mirrors": [_enum(body.get(f"front_{side}_mirror_fold_state"), "MIRROR_FOLD_STATE_") for side in ("left", "right")],
         "keyfob_low": _enum(body.get("keyfob_battery_status"), "KEYFOB_BATTERY_STATUS_") == "low",
 
         "tires": tires,
@@ -297,6 +298,7 @@ def snapshot(vehicle, now=None):
         "climate_limited": _enum(hvac.get("hvac_limited"), "HVAC_LIMITED_") == "on",
         "cabin_set_c": _num(hvac.get("front_left_set_temperature"), 1),
         "seats": _seat_summary(hvac.get("seats")),
+        "wheel_heat": _enum(hvac.get("steering_heater_level"), "STEERING_WHEEL_HEATER_LEVEL_"),
         "fault": _enum(_get(st, "fault_state", "mpb_fault_status"), "MPB_FAULT_STATUS_"),
         "powertrain_message": _enum(notes.get("powertrain_message"), "POWERTRAIN_MESSAGE_"),
         "powertrain_notice": _enum(notes.get("powertrain_notify_status"), "POWERTRAIN_NOTIFY_"),
@@ -309,6 +311,9 @@ def snapshot(vehicle, now=None):
         "wifi": _enum(_get(st, "tcu_internet", "wifi_status"), "INTERNET_"),
     }
     return snap
+
+
+RIGHT_HAND = {"GB", "UK", "IE", "JP", "AU", "NZ", "HK", "SG", "MY", "TH", "ZA", "IN", "ID", "MT", "CY", "MO"}
 
 
 def car_info(vehicle):
@@ -332,6 +337,16 @@ def car_info(vehicle):
         "wheels": _enum(cfg.get("wheels"), "WHEELS_"),
         "look": _enum(cfg.get("look"), "LOOK_"),
         "seats": _enum(cfg.get("rear_seat_config"), "REAR_SEAT_CONFIG_"),
+        "interior": _enum(cfg.get("interior"), "INTERIOR_"),
+        "roof": _enum(cfg.get("roof"), "ROOF_TYPE_"),
+        "edition": _enum(cfg.get("edition"), "EDITION_"),
+        "features": {
+            "front_heat": _enum(cfg.get("front_seats_heating"), "FRONT_SEATS_HEATING_") == "available",
+            "front_cool": _enum(cfg.get("front_seats_ventilation"), "FRONT_SEATS_VENTILATION_") == "available",
+            "rear_heat": _enum(cfg.get("second_row_heated_seats"), "SECOND_ROW_HEATED_SEATS_") == "available",
+            "wheel_heat": _enum(cfg.get("heated_steering_wheel"), "HEATED_STEERING_WHEEL_") == "available",
+        },
+        "drive_side": "right" if str(cfg.get("country_code") or "").upper() in RIGHT_HAND else "left",
         "accounts": accounts,
         "ea_plan": {
             "status": _enum(ea.get("status"), "SUBSCRIPTION_STATUS_"),

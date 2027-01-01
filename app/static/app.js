@@ -231,6 +231,23 @@ function makeMap(el) {
 }
 const pinIcon = color => window.L && L.divIcon({ className: '', html: `<div class="pin" style="background:${color}"></div>`, iconSize: [14, 14], iconAnchor: [7, 7] });
 function clearMaps() { S.maps.forEach(m => m.remove()); S.maps = []; }
+function dropCar3d() { if (S.car3d) { S.car3d.dispose(); S.car3d = null; } }
+const FMT3D = { esc, cap, words, press, pU, pct, num, temp, dist, carName: (c, s) => carName(c, s) };
+function showCar3d(o) {
+  if (S.car3d) { S.car3d.update(o.s, o.car); return; }
+  if (S.car3dLoading) return;
+  S.car3dLoading = true;
+  import(`/static/car3d.js?v=${encodeURIComponent(S.cfg.version || '')}`).then(m => {
+    S.car3dLoading = false;
+    const el = $('#ov-car3d-mount');
+    if (!el || S.car3d) return;
+    S.car3d = m.mount(el, S.ov.s, S.ov.car || {}, FMT3D);
+  }).catch(e => {
+    S.car3dLoading = false;
+    const el = $('#ov-car3d-mount');
+    if (el) el.innerHTML = `<p class="muted">Couldn't load the 3D car: ${esc(e.message)}</p>`;
+  });
+}
 
 /* ------------------------------------------------------------------ shared bits */
 function carName(car, s) {
@@ -275,7 +292,7 @@ async function overview(refresh) {
   if (!o.app_url_set && !S.urlSent) { S.urlSent = true; post('/api/settings', { app_url: location.origin }).catch(() => {}); }
   const s = o.s;
   if (!refresh || !$('#ov-battery')) {
-    clearMaps();
+    clearMaps(); dropCar3d();
     main.innerHTML = `
       <header class="head" id="ov-head"></header>
       <div id="ov-banner"></div>
@@ -283,6 +300,7 @@ async function overview(refresh) {
         <div class="card grow2" id="ov-battery"></div>
         <div class="card grow1" id="ov-charge"></div>
       </section>
+      <section class="card" id="ov-car3d" aria-labelledby="c3h"><div class="cardhead"><h2 id="c3h">Your car</h2><a href="#/car" style="font-weight:500">Every detail →</a></div><div id="ov-car3d-mount"></div></section>
       <section class="card" aria-labelledby="sec" id="ov-security"></section>
       <section class="row">
         <div class="stack grow2" style="min-width:0">
@@ -299,10 +317,11 @@ async function overview(refresh) {
   if (!s) {
     $('#ov-head').innerHTML = `<div><p class="eyebrow">Overview</p><h1>Gravitas</h1><p class="muted">Waiting for the first reading from Lucid…</p></div>${statusPill(o.status)}`;
     $('#ov-banner').innerHTML = problemBanner(o.status);
-    ['#ov-battery', '#ov-charge', '#ov-security', '#ov-tires', '#ov-alerts', '#ov-trips', '#ov-where'].forEach(id => $(id).classList.add('hidden'));
+    ['#ov-battery', '#ov-charge', '#ov-car3d', '#ov-security', '#ov-tires', '#ov-alerts', '#ov-trips', '#ov-where'].forEach(id => $(id).classList.add('hidden'));
     return;
   }
-  ['#ov-battery', '#ov-charge', '#ov-security', '#ov-tires', '#ov-alerts', '#ov-trips', '#ov-where'].forEach(id => $(id).classList.remove('hidden'));
+  ['#ov-battery', '#ov-charge', '#ov-car3d', '#ov-security', '#ov-tires', '#ov-alerts', '#ov-trips', '#ov-where'].forEach(id => $(id).classList.remove('hidden'));
+  showCar3d(o);
 
   const charging = s.charge_state === 'charging';
   const plugged = s.charge_state && !['not_connected', 'unknown'].includes(s.charge_state);
@@ -1089,7 +1108,7 @@ async function render(refresh) {
   document.querySelectorAll('.nav a.item[aria-current]').forEach(a => a.setAttribute('aria-current', 'page'));
   const changed = S.page !== page;
   S.page = page; S.charts = {}; hideTip();
-  if (changed) { S.ovMap = null; window.scrollTo(0, 0); }
+  if (changed) { S.ovMap = null; dropCar3d(); window.scrollTo(0, 0); }
   main.classList.add('loading');
   if (!S.cfg.version) await loadConfig();
   try { await PAGES[page](page === '' ? refresh && !changed : parts.slice(1)); }

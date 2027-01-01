@@ -137,6 +137,19 @@ async def main():
         cfg = await (await client.get("/api/config")).json()
         check("map: CARTO's dark map with a key", cfg["map_tiles"].endswith("?key=abc123") and not cfg["map_darken"], cfg["map_tiles"])
         check("page lets the tile server see which site asks", r.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin")
+
+        # the 3D car's files, served as scripts (browsers refuse modules with any other type)
+        import re
+        src = open(os.path.join(os.path.dirname(__file__), "..", "app", "static", "car3d.js")).read()
+        vendor = re.search(r"from '\./(vendor/three-[0-9.]+\.min\.js)'", src).group(1)
+        for path in ("/static/car3d.js", "/static/" + vendor):
+            r = await client.get(path)
+            check(f"{path} is served as a script", r.status == 200 and "javascript" in r.headers.get("Content-Type", ""),
+                  (r.status, r.headers.get("Content-Type")))
+        exported = (await (await client.get("/static/" + vendor)).text()).rsplit("export", 1)[-1]
+        wanted = [n.strip() for n in re.search(r"import\s*\{([^}]*)\}", src).group(1).split(",") if n.strip()]
+        check("the trimmed three.js has everything the 3D car imports", all(re.search(r"\b" + n + r"\b", exported) for n in wanted),
+              [n for n in wanted if not re.search(r"\b" + n + r"\b", exported)])
     finally:
         await ctx.lucid._close()
         await client.close()
