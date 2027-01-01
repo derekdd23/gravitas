@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import time
 import json
 import os
 import sys
@@ -93,6 +94,11 @@ async def main():
         check("wrong password refused", r.status == 401, r.status)
         r = await client.get("/healthz")
         check("health check works without the password", r.status == 200)
+        saved = ctx.next_check, ctx.last_round
+        ctx.next_check, ctx.last_round = time.time() - 1500, time.time() - 1800
+        r = await client.get("/healthz")
+        check("health check says unhealthy when the reading loop is stuck", r.status == 503, r.status)
+        ctx.next_check, ctx.last_round = saved
         auth = basic("alex", "correct horse")
         r = await client.get("/api/settings", headers=auth)
         check("right password lets you in", r.status == 200, r.status)

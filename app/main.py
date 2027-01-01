@@ -17,7 +17,7 @@ from .snapshot import car_info, snapshot
 from .tracker import Tracker
 from .web import make_app
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 
 class Context:
@@ -45,10 +45,13 @@ class Context:
         self.version = VERSION
         self.release_notes = {}
         self.last_sign_in = 0.0
+        self.last_round = time.time()
+
+    POLL = {"driving": "poll_drive", "charging": "poll_charge", "awake": "poll_awake", "asleep": "poll_asleep"}
 
     def interval(self):
         mode = self.tracker.mode()
-        return mode, int(self.settings[f"poll_{mode}"])
+        return mode, int(self.settings[self.POLL.get(mode, "poll_awake")])
 
 
 async def extras(ctx, due):
@@ -105,35 +108,53 @@ async def match_public_sessions(ctx):
 
 
 async def poll_loop(ctx):
+    """Read the car forever. Nothing that goes wrong in one round may stop the loop."""
     due = {}
     while True:
-        car = await ctx.lucid.fetch()
-        if car is not None:
-            try:
-                s = snapshot(car)
-                ctx.db.put("latest", s)
-                ctx.db.put("car", car_info(car))
-                await ctx.tracker.process(s)
-                ctx.tracker.app_problem(False, "")
-            except Exception as exc:          # a surprise in the data shouldn't stop the app
-                import traceback
-                traceback.print_exc()
-                print(f"[tracker] skipped one reading: {type(exc).__name__}: {exc}", flush=True)
-            try:
-                await extras(ctx, due)
-            except Exception as exc:
-                print(f"[extras] {type(exc).__name__}: {exc}", flush=True)
-        else:
-            # not being signed in is a choice, not a problem to send alerts about
-            problem = ctx.tracker.app_problem(ctx.lucid.state != "no_password", ctx.lucid.message)
-            if problem:
-                await ctx.notifier.alert(*problem)
-        mode, interval = ctx.interval()
+        try:
+            await poll_once(ctx, due)
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            print(f"[poll] one round failed: {type(exc).__name__}: {exc}", flush=True)
+        try:
+            mode, interval = ctx.interval()
+        except Exception:
+            interval = 60
         if ctx.lucid.state != "ok":
             interval = max(interval, int(ctx.lucid.next_try - time.time()))
         ctx.next_check = time.time() + interval
-        await rest(ctx, interval)
+        ctx.last_round = time.time()
+        try:
+            await rest(ctx, interval)
+        except Exception as exc:
+            print(f"[poll] waiting failed: {type(exc).__name__}: {exc}", flush=True)
+            await asyncio.sleep(30)
         ctx.wake.clear()
+
+
+async def poll_once(ctx, due):
+    car = await ctx.lucid.fetch()
+    if car is not None:
+        try:
+            s = snapshot(car)
+            ctx.db.put("latest", s)
+            ctx.db.put("car", car_info(car))
+            await ctx.tracker.process(s)
+            ctx.tracker.app_problem(False, "")
+        except Exception as exc:          # a surprise in the data shouldn't stop the app
+            import traceback
+            traceback.print_exc()
+            print(f"[tracker] skipped one reading: {type(exc).__name__}: {exc}", flush=True)
+        try:
+            await extras(ctx, due)
+        except Exception as exc:
+            print(f"[extras] {type(exc).__name__}: {exc}", flush=True)
+    else:
+        # not being signed in is a choice, not a problem to send alerts about
+        problem = ctx.tracker.app_problem(ctx.lucid.state != "no_password", ctx.lucid.message)
+        if problem:
+            await ctx.notifier.alert(*problem)
 
 
 async def rest(ctx, seconds):

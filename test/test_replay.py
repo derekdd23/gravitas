@@ -34,18 +34,47 @@ async def run(data_dir):
         sent.append((key, title, body))
         return True, None
     ctx.notifier.send = fake_send
+    modes = {}
     for ts, msg in sample.timeline():
         s = snapshot(msg, now=ts)
         ctx.db.put("latest", s)
         ctx.db.put("car", car_info(msg))
         await ctx.tracker.process(s)
+        mode, interval = ctx.interval()          # every mode must map to a check interval
+        modes[mode] = interval
+    ctx.modes_seen = modes
     while not ctx.namer.queue.empty():
         await ctx.namer.fill(*ctx.namer.queue.get_nowait())
     return ctx, sent
 
 
+async def through_the_loop(data_dir):
+    """The same evening through the real reading loop, against a fake Lucid."""
+    import test_lucid  # swaps in the fake Lucid API
+    import app.main as main_mod
+
+    ctx = main_mod.Context(data_dir)
+    ctx.settings.set_lucid_account("a@b.c", "pw")
+    due, modes = {}, set()
+    try:
+        for ts, msg in sample.timeline():
+            test_lucid.CAR = msg
+            await main_mod.poll_once(ctx, due)
+            modes.add(ctx.interval()[0])
+        ok = True
+    except Exception as exc:
+        ok = repr(exc)
+    await ctx.lucid._close()
+    return ok, modes
+
+
 def main():
     ctx, sent = asyncio.run(run(tempfile.mkdtemp()))
+    check("every mode has a check interval", set(ctx.modes_seen) >= {"driving", "charging", "asleep"}
+          and ctx.modes_seen["driving"] == ctx.settings["poll_drive"] and ctx.modes_seen["charging"] == ctx.settings["poll_charge"],
+          ctx.modes_seen)
+    ok, modes = asyncio.run(through_the_loop(tempfile.mkdtemp()))
+    check("the reading loop gets through a drive and a charge", ok is True and {"driving", "charging"} <= modes, (ok, modes))
     db = ctx.db
     fmt = lambda ts: datetime.fromtimestamp(ts, sample.TZ).strftime("%H:%M")
     trips = db.q("SELECT * FROM trips ORDER BY start_ts")

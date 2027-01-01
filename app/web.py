@@ -147,7 +147,11 @@ def make_app(ctx):
                                   "version": ctx.version, "signed_in": bool(settings.secret("lucid_username"))})
 
     async def healthz(request):
-        return web.json_response({"ok": True, "lucid": ctx.lucid.state})
+        """Unhealthy (503) if the loop that reads the car hasn't finished a round in far longer than it should."""
+        late = time.time() - max(ctx.last_round, (ctx.next_check or 0)) if ctx.next_check else 0
+        ok = late < 600
+        return web.json_response({"ok": ok, "lucid": ctx.lucid.state,
+                                  "checking": "on time" if ok else f"{int(late / 60)} min late"}, status=200 if ok else 503)
 
     r.add_get("/", index)
     r.add_get("/healthz", healthz)
