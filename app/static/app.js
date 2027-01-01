@@ -64,6 +64,7 @@ async function api(path, opts) {
   return data;
 }
 const post = (path, data) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}) });
+const del = path => api(path, { method: 'DELETE' });
 function toast(text) {
   const t = document.createElement('div');
   t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = text;
@@ -86,6 +87,7 @@ const IC = {
 };
 const ALERT_ICON = { charge_done: IC.bolt, charge_problem: IC.alert, low: IC.alert, plugin: IC.plug, unlocked: IC.alert,
   open: IC.alert, tire: IC.alert, alarm: IC.alert, sentry: IC.alert, occupant: IC.alert, update: IC.down, fault: IC.alert,
+  battery_warning: IC.alert, keep_climate: IC.alert, sentry_usb: IC.alert, lights: IC.alert,
   home: IC.pin, app: IC.alert, test: IC.check };
 
 /* ------------------------------------------------------------------ tooltip */
@@ -335,6 +337,7 @@ async function overview(refresh) {
     <p class="status ${charging ? 'warn' : ''}">${line}</p>
     <div class="kv">
       <div><span>Range at your recent driving</span><span>${realMi ? dist(realMi, 0) : '–'}</span></div>
+      ${s.range_cold_km >= 1.5 ? `<div><span>Range held back by the cold</span><span>${dist(s.range_cold_km, 0)}</span></div>` : ''}
       <div><span>Your recent efficiency</span><span>${effWh(s.learned_whmi)} <span class="faint small">(Lucid's rating: ${effWh(s.rated_whmi)})</span></span></div>
       <div><span>Battery power now</span><span>${s.batt_kw == null ? '–' : Math.abs(s.batt_kw) < 0.05 ? '0 kW (idle)' : `${num(s.batt_kw, 1)} kW ${s.batt_kw > 0 ? 'in' : 'out'}`}</span></div>
     </div>`;
@@ -364,7 +367,9 @@ async function overview(refresh) {
   const alarmBad = ['pre_alarm', 'tilt', 'shock', 'intrusion', 'panic_mode'].includes(s.alarm);
   const alarm = alarmBad ? chip('Alarm', `Triggered: ${esc(words(s.alarm))}`, 'bad') : s.alarm === 'armed' ? chip('Alarm', 'Armed', 'good') : chip('Alarm', esc(cap(words(s.alarm || 'unknown'))), 'warn');
   const openList = (s.open || []).map(words);
-  const sentry = s.sentry === 'idle' || !s.sentry ? 'Ready' : cap(words(s.sentry));
+  const paused = (s.sentry_paused || []);
+  const sentry = paused.length ? `Paused: ${paused.join(', ')}` : s.sentry_active ? 'Recording' : s.sentry === 'idle' || !s.sentry ? 'Ready' : cap(words(s.sentry));
+  const keepOn = ['enabled', 'pet_mode_on'].includes(s.keep_climate);
   const usb = s.sentry_usb === 'connected' ? ' · USB drive in' : s.sentry_usb === 'not_connected' ? ' · no USB drive' : '';
   const occ = s.living === 'disabled' ? chip('Occupant detection', 'Off in car settings', 'warn')
     : (['level_1_warning', 'level_2_warning', 'level_3_warning'].includes(s.living) || ['stage_1', 'stage_2', 'stage_3'].includes(s.occupant)) ? chip('Occupant detection', 'Warning: someone inside?', 'bad')
@@ -374,12 +379,14 @@ async function overview(refresh) {
       ${s.locked ? chip('Doors', 'Locked', 'good') : chip('Doors', 'Unlocked', 'warn')}
       ${alarm}
       ${openList.length ? chip('Doors &amp; windows', esc(cap(openList.join(', ')) + ' open'), 'warn') : chip('Doors &amp; windows', 'All closed', 'good')}
-      ${chip('Sentry', esc(sentry + usb), s.sentry_usb === 'not_connected' ? 'warn' : 'good')}
+      ${chip('Sentry', esc(sentry + usb), s.sentry_usb === 'not_connected' || paused.some(p => p.startsWith('USB')) ? 'warn' : 'good')}
+      ${(s.lights_on || []).length ? chip('Lights', esc(cap(s.lights_on.join(' and ')) + ' on'), 'warn') : ''}
       ${occ}
       ${s.keyfob_low ? chip('Key fob', 'Battery low', 'warn') : ''}
     </ul>
     <ul class="chips tight">
       ${chip('Inside', temp(s.inside_c))}${chip('Outside', temp(s.outside_c))}
+      ${keepOn ? chip(s.keep_climate === 'pet_mode_on' ? 'Pet mode' : 'Keep Climate', s.climate_limited ? 'On, but limited' : 'On', s.climate_limited ? 'warn' : 'good') : ''}
       ${chip('Climate', esc(s.hvac === 'off' || !s.hvac ? 'Off' : cap(words(s.hvac))) + (Object.keys(s.seats || {}).length ? `<div class="small faint">${esc(Object.entries(s.seats).map(([k, v]) => `${k}: ${v}`).join('; '))}</div>` : ''))}
       ${chip('Ride height', esc(cap(words(s.ride_height || 'unknown'))))}${chip('Drive mode', esc(cap(words(s.drive_mode || 'unknown'))))}
       ${s.sw_update ? chip('Software', esc(`${s.sw} · update ${s.sw_available || ''} ready`), 'warn') : chip('Software', esc(s.sw || '–'))}
@@ -484,7 +491,8 @@ async function tripDetail(id) {
     ${tableView(['Time', `Speed (${us() ? 'mph' : 'km/h'})`, 'Battery power (kW)', 'Battery (%)'], pts.map(p => [clock(p.ts), num(speedV(p.speed || 0)), p.batt_kw == null ? '–' : num(p.batt_kw, 1), num(p.soc, 1)]))}
     <div class="inline small"><span class="faint">Name these places:</span>
       ${t.start_lat != null ? `<button class="ghost" data-act="name-place" data-lat="${t.start_lat}" data-lon="${t.start_lon}" data-current="${esc(t.start_place || '')}">Start: ${esc(t.start_place || 'Unnamed')}</button>` : ''}
-      ${t.end_lat != null ? `<button class="ghost" data-act="name-place" data-lat="${t.end_lat}" data-lon="${t.end_lon}" data-current="${esc(t.end_place || '')}">End: ${esc(t.end_place || 'Unnamed')}</button>` : ''}</div>`;
+      ${t.end_lat != null ? `<button class="ghost" data-act="name-place" data-lat="${t.end_lat}" data-lon="${t.end_lon}" data-current="${esc(t.end_place || '')}">End: ${esc(t.end_place || 'Unnamed')}</button>` : ''}</div>
+    <div><button class="ghost small" data-act="delete-trip" data-id="${t.id}">Delete this trip</button></div>`;
   S.charts.speed = c => lineChart(c, pts.map(p => ({ x: p.ts, y: speedV(p.speed || 0), tip: `<b>${spd(p.speed || 0)}</b><div class="small faint">${clock(p.ts)}</div>` })), { xTime: true, yMin: 0, label: 'Speed during the trip', height: 150 });
   S.charts.power = c => lineChart(c, pts.filter(p => p.batt_kw != null).map(p => ({ x: p.ts, y: p.batt_kw, tip: `<b>${num(p.batt_kw, 1)} kW</b><div class="small faint">${clock(p.ts)}</div>` })), { xTime: true, label: 'Battery power during the trip', height: 150, areaBase: 0, refs: [{ y: 0, label: '0 kW' }] });
   mountCharts();
@@ -1007,6 +1015,11 @@ const ACTIONS = {
   },
   async recalc() { if (!confirm('Recalculate the cost of past trips and charging with these prices? Costs you typed in stay as they are.')) return; await post('/api/recalculate'); toast('Done'); },
   async copy(el) { try { await navigator.clipboard.writeText(el.dataset.text); toast('Copied'); } catch (e) { toast('Copy it by hand: ' + el.dataset.text); } },
+  async 'delete-trip'(el) {
+    if (!confirm("Delete this trip? It disappears from your trips and totals. The car's readings stay. This can't be undone.")) return;
+    try { await del(`/api/trips/${el.dataset.id}`); toast('Trip deleted'); location.hash = '#/trips'; render(); }
+    catch (e) { toast(e.message); }
+  },
   'hide-personal'(el) { setHidePersonal(el.getAttribute('aria-checked') !== 'true'); render(); },
   'car-section'(el) { S.carFilter = { q: '', section: el.dataset.section, unreported: false }; location.hash = '#/car/all'; },
   'car-unreported'(el) { const on = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', on); S.carFilter.unreported = on; carAllList(); },

@@ -13,6 +13,7 @@ TAGS = {
     "unlocked": "unlock", "open": "door", "tire": "warning", "alarm": "rotating_light",
     "occupant": "rotating_light", "update": "arrow_down", "fault": "warning", "home": "house",
     "app": "warning", "test": "white_check_mark", "sentry": "rotating_light",
+    "battery_warning": "battery", "keep_climate": "dog", "sentry_usb": "floppy_disk", "lights": "bulb",
 }
 USER_AGENT = "Gravitas/1.0 (self-hosted, read-only; +https://github.com/derekdd23/gravitas)"
 

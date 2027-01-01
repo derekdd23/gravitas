@@ -113,6 +113,20 @@ async def main():
         r = await client.post("/api/page-password", json={"current": "new password 1", "off": True}, headers=auth)
         check("page password turned off", r.status == 200 and (await client.get("/api/settings")).status == 200)
 
+        tid = ctx.db.insert("trips", {"start_ts": 1, "end_ts": 2, "start_odo": 1, "end_odo": 2}) \
+            if hasattr(ctx.db, "insert") else None
+        if tid is None:
+            ctx.db.run("INSERT INTO trips (start_ts, end_ts, start_odo, end_odo) VALUES (1, 2, 1, 2)")
+            tid = ctx.db.one("SELECT max(id) AS id FROM trips")["id"]
+        ctx.db.run("INSERT INTO samples (ts, trip_id, odo) VALUES (1.5, ?, 1.5)", tid)
+        r = await client.delete(f"/api/trips/{tid}", headers={"Sec-Fetch-Site": "cross-site"})
+        check("deleting a trip from another website is refused", r.status == 403, r.status)
+        r = await client.delete(f"/api/trips/{tid}")
+        check("trip deleted, its readings kept", r.status == 200 and not ctx.db.one("SELECT id FROM trips WHERE id=?", tid)
+              and ctx.db.one("SELECT trip_id FROM samples WHERE ts=1.5")["trip_id"] is None, r.status)
+        r = await client.delete(f"/api/trips/{tid}")
+        check("deleting a trip that's gone says so", r.status == 404, r.status)
+
         r = await client.post("/api/account/signout")
         check("sign out from the page", r.status == 200 and ctx.lucid.state == "no_password"
               and not ctx.settings.secret("lucid_username"))

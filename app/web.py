@@ -199,8 +199,20 @@ def make_app(ctx):
                       row_id)
         return web.json_response({"trip": row, "points": points, "units": settings["units"]})
 
+    async def trip_delete(request):
+        """Delete a trip (its readings stay, no longer tied to a trip)."""
+        row_id = int(request.match_info["id"])
+        if (ctx.tracker.state.get("trip") or {}).get("id") == row_id:
+            return web.json_response({"error": "That trip is still going. Delete it once it has ended."}, status=400)
+        if not db.one("SELECT id FROM trips WHERE id=?", row_id):
+            raise web.HTTPNotFound()
+        db.run("UPDATE samples SET trip_id=NULL WHERE trip_id=?", row_id)
+        db.run("DELETE FROM trips WHERE id=?", row_id)
+        return web.json_response({"ok": True})
+
     r.add_get("/api/trips", trips)
     r.add_get("/api/trips/{id}", trip)
+    r.add_delete("/api/trips/{id}", trip_delete)
 
     # ------------------------------------------------------------ charging
     async def charging(request):

@@ -35,7 +35,10 @@ BASE = {
     "tires": {"fl": 2.9, "fr": 2.9, "rl": 2.9, "rr": 2.9}, "tire_warn": [], "tire_sensor": [],
     "sw": "3.7.3", "sw_available": "", "sw_update": False, "sw_state": "success", "sw_percent": None,
     "hvac": "off", "cabin_set_c": 20, "seats": {}, "fault": "normal", "low_power": False, "lte": "connected",
-    "wifi": "connected",
+    "wifi": "connected", "critical_charge": False, "battery_warning": False, "range_cold_km": 0.0,
+    "sentry_active": False, "sentry_paused": ["at home"], "keep_climate": "inactive", "keep_climate_mode": "idle",
+    "climate_limited": False, "powertrain_message": "blank_no_message", "powertrain_notice": "none",
+    "charge_status": "default", "lights_on": [],
 }
 
 FAILS = []
@@ -202,6 +205,69 @@ def scenarios():
     r.step(odo=104, lat=HOME[0], lon=HOME[1])
     r.step(power="sleep", gear="park", speed=0)
     check("home: arrived alert", "home" in r.keys() and "Arrived home" in r.sent[-1][1], r.sent)
+
+    # 14. pet mode switches off
+    r = Rig()
+    r.step(keep_climate="pet_mode_on", keep_climate_mode="on_occupied", hvac="on")
+    check("pet mode on: no alert", not r.sent, r.sent)
+    r.step(keep_climate="inactive", keep_climate_mode="off", hvac="off", inside_c=28)
+    check("pet mode off: urgent alert with the inside temperature", r.sent and r.sent[-1][0] == "keep_climate"
+          and "Pet mode switched off" in r.sent[-1][1] and "82°F" in r.sent[-1][2], r.sent)
+    r.step()
+    check("pet mode off: alerted once", len(r.sent) == 1, r.sent)
+
+    # 15. Keep Climate limited
+    r = Rig()
+    r.step(keep_climate="enabled", hvac="on")
+    r.step(climate_limited=True, soc=12.0)
+    check("Keep Climate limited: alert", r.sent and r.sent[-1][1] == "Keep Climate is limited", r.sent)
+    r.step(climate_limited=True)
+    check("Keep Climate limited: once", len([x for x in r.sent if x[0] == "keep_climate"]) == 1, r.sent)
+
+    # 16. Sentry can't record
+    r = Rig()
+    r.step(sentry="enabled", sentry_paused=["USB drive full"])
+    check("Sentry USB full: waits 10 minutes", not r.sent, r.sent)
+    r.step(seconds=600)
+    check("Sentry USB full: alert", r.sent and r.sent[-1][0] == "sentry_usb" and "USB drive full" in r.sent[-1][2], r.sent)
+    r.step(seconds=600)
+    check("Sentry USB full: once", len(r.sent) == 1, r.sent)
+
+    # 17. lights left on while parked
+    r = Rig()
+    r.step(lights_on=["headlights"])
+    r.step(seconds=9 * 60)
+    check("lights: not before the set minutes", not r.sent, r.sent)
+    r.step(seconds=120)
+    check("lights: alert", r.sent and r.sent[-1][1] == "Headlights left on", r.sent)
+    r2 = Rig()
+    r2.step(power="drive", gear="drive", speed=50, odo=101, lights_on=["headlights"])
+    r2.step(seconds=900, odo=110)
+    check("lights: no alert while driving", not [x for x in r2.sent if x[0] == "lights"], r2.sent)
+
+    # 18. the car's own battery warnings
+    r = Rig()
+    r.step(critical_charge=True, soc=4.0)
+    check("critical battery: urgent alert", r.sent and r.sent[-1][1] == "Battery is critically low", r.sent)
+    r.step(battery_warning=True)
+    check("battery health warning: alert", r.sent[-1][1] == "The car reports a battery warning", r.sent)
+    r.step(battery_warning=True)
+    check("battery health warning: once a day", len([x for x in r.sent if x[1] == "The car reports a battery warning"]) == 1)
+
+    # 19. powertrain message
+    r = Rig()
+    r.step(powertrain_message=7)
+    check("powertrain message: alert with the code", r.sent and r.sent[-1][0] == "fault" and "message 7" in r.sent[-1][2], r.sent)
+    r = Rig()
+    r.step(fault="derate", powertrain_message="reduced_power")
+    check("fault alert includes the car's message", r.sent and "reduced power" in r.sent[-1][2], r.sent)
+
+    # 20. the new alerts are on by default and can be switched off
+    r = Rig()
+    new = ("battery_warning", "keep_climate", "sentry_usb", "lights")
+    check("new alerts on by default", all(r.settings.alert_on(k) for k in new))
+    r.settings.update({"alerts": {"lights": False}})
+    check("lights alert can be switched off", not r.settings.alert_on("lights") and r.settings.alert_on("keep_climate"))
 
 
 if __name__ == "__main__":

@@ -16,15 +16,17 @@ It is **read-only**: it never unlocks, wakes, opens or changes anything on the c
 | Page | What's on it |
 |---|---|
 | **Car** | Everything the car reports: Status cards with plain labels and units, a searchable list of every field (including ones python-lucidmotors doesn't name yet), and the raw reply of each call as JSON, with a switch to hide personal details |
-| **Overview** | Battery and range, the range at your real driving, your efficiency, live battery power, locks, doors and windows, Sentry, a map of where the car is, tire pressures, recent alerts |
-| **Trips** | Every drive is recorded automatically, with a map, speed and power charts, energy used, efficiency and cost |
+| **Overview** | Battery and range, the range at your real driving, range held back by the cold, your efficiency, live battery power, locks, doors and windows, Sentry (and why it's paused), Keep Climate, lights left on, a map of where the car is, tire pressures, recent alerts |
+| **Trips** | Every drive is recorded automatically, with a map, speed and power charts, energy used, efficiency and cost. A wrong trip can be deleted |
 | **Charging** | Every session, with energy added, power curve, cost, home versus public, and your charging accounts |
 | **Health & trends** | Battery health, efficiency by day and month, tire pressures over 30 days, software updates and release notes |
-| **Alerts** | Phone alerts through [ntfy](https://ntfy.sh), 13 kinds, each can be switched on or off, with the numbers (battery %, reminder time, minutes, tire pressure) editable right in the list |
+| **Alerts** | Phone alerts through [ntfy](https://ntfy.sh), 17 kinds, each can be switched on or off, with the numbers (battery %, reminder time, minutes, tire pressure) editable right in the list |
 | **Settings** | Your Lucid sign-in, electricity prices (including a night rate), home location, place names, units, time zone, map style, a password for the page, how often to check. Everything can be changed here |
 
 Alerts include charging finished or stopped early, low battery, not plugged in at night,
 left unlocked or open, a low tire, alarm or Sentry triggered, someone left in the car,
+Keep Climate or pet mode switching off or being limited, Sentry unable to record (USB drive
+full or faulty), headlights or hazards left on, the car's own battery and powertrain warnings,
 a software update, and Gravitas losing its connection to Lucid.
 
 Gravitas checks Lucid's servers every 30 seconds while you drive, every minute while
@@ -169,7 +171,7 @@ the `.env` value. Restart Gravitas after editing `.env`.
 | `PLUGIN_REMINDER_PERCENT`, `PLUGIN_REMINDER_HOUR` | `50`, `21` | "Not plugged in" reminder at home |
 | `UNLOCKED_MINUTES`, `OPEN_MINUTES` | `10`, `10` | How long before "left unlocked" and "left open" |
 | `TIRE_LOW_PSI` | `36` | Low tire alert |
-| `ALERT_CHARGE_DONE`, `ALERT_CHARGE_PROBLEM`, `ALERT_LOW`, `ALERT_PLUGIN`, `ALERT_UNLOCKED`, `ALERT_OPEN`, `ALERT_TIRE`, `ALERT_ALARM`, `ALERT_OCCUPANT`, `ALERT_UPDATE`, `ALERT_FAULT`, `ALERT_HOME`, `ALERT_APP` | all `on` except `ALERT_HOME` | Turn single alerts `on` or `off` |
+| `ALERT_CHARGE_DONE`, `ALERT_CHARGE_PROBLEM`, `ALERT_LOW`, `ALERT_PLUGIN`, `ALERT_UNLOCKED`, `ALERT_OPEN`, `ALERT_TIRE`, `ALERT_ALARM`, `ALERT_OCCUPANT`, `ALERT_UPDATE`, `ALERT_FAULT`, `ALERT_BATTERY_WARNING`, `ALERT_KEEP_CLIMATE`, `ALERT_SENTRY_USB`, `ALERT_LIGHTS`, `ALERT_HOME`, `ALERT_APP` | all `on` except `ALERT_HOME` | Turn single alerts `on` or `off` |
 
 **Checking and history**
 

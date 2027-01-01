@@ -117,6 +117,11 @@ def _enum(value, prefix):
 
 
 DOOR_OPEN = {"open", "ajar", "close_error"}
+SENTRY_PAUSED = {"low_soc": "low battery", "ota": "software update", "veh_occupied": "someone in the car",
+                 "at_home": "at home", "at_work": "at work", "usb_full": "USB drive full", "usb_error": "USB drive error",
+                 "tow_mode": "tow mode", "camera_error": "camera error", "uod": "occupant detection",
+                 "creature_cmft_mode": "Keep Climate is on"}
+KEEP_CLIMATE_ON = {"enabled", "pet_mode_on"}
 WINDOW_CLOSED = {"fully_closed", "unknown", "unknown_de_initialized", None}
 ACTIVE_SEAT = {"low", "medium", "high"}
 
@@ -152,6 +157,8 @@ def snapshot(vehicle, now=None):
     st = full.get("state", {})
     bat, body, chs, chg, gps = (st.get(k, {}) for k in ("battery", "body", "chassis", "charging", "gps"))
     hvac, sentry, sw = st.get("hvac", {}), st.get("sentry_state", {}), st.get("software_update", {})
+    notes = st.get("notifications", {})
+    active = sentry.get("sentry_active_state", {}) or {}
 
     extra = unknown(vehicle.state)
     energy = extra.get(31) if isinstance(extra.get(31), dict) else {}
@@ -231,6 +238,9 @@ def snapshot(vehicle, now=None):
         "cell_max": _num(bat.get("max_cell_temp"), 1),
         "precon": _enum(bat.get("preconditioning_status"), "BATTERY_PRECON_"),
         "low_charge": _enum(bat.get("low_charge_level"), "WARNING_") == "on",
+        "critical_charge": _enum(bat.get("critical_charge_level"), "WARNING_") == "on",
+        "battery_warning": _enum(bat.get("battery_health"), "WARNING_") == "on",
+        "range_cold_km": _num(bat.get("unavailable_range"), 1),
         "inside_c": _num(_get(st, "cabin", "interior_temp"), 1),
         "outside_c": _num(_get(st, "cabin", "exterior_temp"), 1),
 
@@ -263,6 +273,9 @@ def snapshot(vehicle, now=None):
         "sentry": _enum(sentry.get("enablement_state"), "SENTRY_STATE_"),
         "sentry_threat": _enum(sentry.get("threat_level"), "SENTRY_THREAT_"),
         "sentry_usb": _enum(sentry.get("usb_drive_status"), "SENTRY_USB_DRIVE_"),
+        "sentry_active": bool(active.get("is_active")),
+        "sentry_paused": [SENTRY_PAUSED[k[16:]] for k, v in active.items()
+                          if k.startswith("inactive_reason_") and v and k[16:] in SENTRY_PAUSED],
         "occupant": _enum(body.get("unattended_occupant_detection_status"), "UNATTENDED_OCCUPANT_DETECTION_STATUS_"),
         "living": _enum(body.get("living_object_detection_status"), "LIVING_OBJECT_DETECTION_STATUS_"),
         "ride_height": _enum(body.get("ride_height_status"), "RIDE_HEIGHT_STATUS_"),
@@ -279,9 +292,18 @@ def snapshot(vehicle, now=None):
         "sw_percent": sw.get("percent_complete"),
 
         "hvac": _enum(hvac.get("power"), "HVAC_"),
+        "keep_climate": _enum(hvac.get("keep_climate_status"), "KEEP_CLIMATE_STATUS_"),
+        "keep_climate_mode": _enum(hvac.get("keep_climate_condition"), "KEEP_CLIMATE_CONDITION_"),
+        "climate_limited": _enum(hvac.get("hvac_limited"), "HVAC_LIMITED_") == "on",
         "cabin_set_c": _num(hvac.get("front_left_set_temperature"), 1),
         "seats": _seat_summary(hvac.get("seats")),
         "fault": _enum(_get(st, "fault_state", "mpb_fault_status"), "MPB_FAULT_STATUS_"),
+        "powertrain_message": _enum(notes.get("powertrain_message"), "POWERTRAIN_MESSAGE_"),
+        "powertrain_notice": _enum(notes.get("powertrain_notify_status"), "POWERTRAIN_NOTIFY_"),
+        "charge_status": _enum(notes.get("charging_general_status"), "GENERAL_CHARGE_"),
+        "lights_on": [name for name, value in (("headlights", _enum(chs.get("headlights"), "LIGHT_ACTION_")),
+                                               ("hazard lights", _enum(chs.get("hazard_lights"), "LIGHT_ACTION_")))
+                      if value in ("on", "hazard_on", "flash")],
         "low_power": _enum(st.get("low_power_mode_status"), "LOW_POWER_MODE_STATUS_") == "active",
         "lte": _enum(_get(st, "tcu_internet", "lte_status"), "INTERNET_"),
         "wifi": _enum(_get(st, "tcu_internet", "wifi_status"), "INTERNET_"),

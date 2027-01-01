@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 
 from .settings import local_zone
+from .snapshot import KEEP_CLIMATE_ON
 
 DRIVE_GEARS = {"drive", "reverse", "neutral"}
 CHARGE_DONE_STATES = {"cable_connected", "charging_end_ok", "not_connected", "charging_end_error",
@@ -290,13 +291,15 @@ class Tracker:
         if reason == "limit":
             return [("charge_done", f"Charged to {end['soc']:.0f}%",
                      f"{miles} · added {added:.1f} kWh in {took}{where} · about {self.settings.money(ch['cost'])}", "default")]
+        said = s.get("charge_status")
+        said = f" The car says: {str(said).replace('_', ' ')}." if said not in (None, "default", "unknown") else ""
         if reason == "error":
             return [("charge_problem", "Charging failed",
-                     f"Stopped at {end['soc']:.0f}% ({cs.replace('_', ' ')}) after adding {added:.1f} kWh", "high")]
+                     f"Stopped at {end['soc']:.0f}% ({cs.replace('_', ' ')}) after adding {added:.1f} kWh.{said}", "high")]
         if reason == "stopped":
             return [("charge_problem", f"Charging stopped at {end['soc']:.0f}%",
-                     f"Your limit is {limit:.0f}%. Added {added:.1f} kWh in {took}. Still plugged in."
-                     if limit else f"Added {added:.1f} kWh in {took}.", "default")]
+                     (f"Your limit is {limit:.0f}%. Added {added:.1f} kWh in {took}. Still plugged in."
+                      if limit else f"Added {added:.1f} kWh in {took}.") + said, "default")]
         return []
 
     # ---------------------------------------------------------------- alerts
@@ -383,10 +386,57 @@ class Tracker:
         if prev and prev.get("sw") and s.get("sw") and prev["sw"] != s["sw"] and self._once("installed:" + s["sw"]):
             out.append(("update", f"Software {s['sw']} installed", f"Updated from {prev['sw']}", "default"))
 
+        message = self._powertrain_message(s)
         fault = s.get("fault")
         if fault not in (None, "normal", "unknown") and self._once(f"fault:{fault}:" + now_local.strftime("%Y-%m-%d")):
-            out.append(("fault", "The car reports a fault", f"Battery/powertrain status: {fault.replace('_', ' ')}", "high"))
+            out.append(("fault", "The car reports a fault", f"Battery/powertrain status: {str(fault).replace('_', ' ')}"
+                        + (f". The car's message: {message}" if message else ""), "high"))
+        elif message and self._once(f"ptmsg:{message}:" + now_local.strftime("%Y-%m-%d")):
+            out.append(("fault", "The car shows a powertrain message", message, "high"))
+
+        if self._hold("critical", bool(s.get("critical_charge")) and s.get("charge_state") != "charging", ts):
+            out.append(("battery_warning", "Battery is critically low",
+                        f"{self._soc_line(s)} · {self._range_mi(s)}. Charge as soon as you can.", "urgent"))
+        if s.get("battery_warning") and self._once("battwarn:" + now_local.strftime("%Y-%m-%d")):
+            out.append(("battery_warning", "The car reports a battery warning",
+                        "The battery health warning is on. Check the car or the Lucid app.", "high"))
+
+        kc, was = s.get("keep_climate"), (prev or {}).get("keep_climate")
+        pet = was == "pet_mode_on" or kc == "pet_mode_on"
+        if was in KEEP_CLIMATE_ON and kc not in KEEP_CLIMATE_ON and kc is not None:
+            out.append(("keep_climate", "Pet mode switched off" if was == "pet_mode_on" else "Keep Climate switched off",
+                        f"Inside it's {self._temp(s.get('inside_c'))}, {where}. {self._soc_line(s)}.",
+                        "urgent" if was == "pet_mode_on" else "high"))
+        if self._hold("climate_limited", kc in KEEP_CLIMATE_ON and bool(s.get("climate_limited")), ts):
+            out.append(("keep_climate", f"{'Pet mode' if pet else 'Keep Climate'} is limited",
+                        f"The car is limiting climate (often a low battery). Inside it's {self._temp(s.get('inside_c'))}. "
+                        f"{self._soc_line(s)}.", "urgent" if pet else "high"))
+
+        usb_problem = [r for r in (s.get("sentry_paused") or []) if r.startswith("USB")]
+        if self._hold("sentry_usb", bool(usb_problem), ts, 600):
+            out.append(("sentry_usb", "Sentry can't record", f"The car reports: {usb_problem[0]}. Sentry is paused until "
+                        "the USB drive is emptied or replaced.", "high"))
+
+        if self._hold("lights", parked and bool(s.get("lights_on")), ts, cfg["open_minutes"] * 60):
+            names = " and ".join(s["lights_on"])
+            out.append(("lights", f"{names[0].upper()}{names[1:]} left on",
+                        f"On for {cfg['open_minutes']} minutes, parked {where}", "high"))
         return out
+
+    @staticmethod
+    def _powertrain_message(s):
+        """The car's own powertrain message, if it shows one."""
+        msg, notice = s.get("powertrain_message"), s.get("powertrain_notice")
+        if msg not in (None, "unknown", "blank_no_message"):
+            return f"message {msg}" if str(msg).isdigit() else str(msg).replace("_", " ")
+        if notice not in (None, "unknown", "none"):
+            return f"notice {notice}" if str(notice).isdigit() else str(notice).replace("_", " ")
+        return None
+
+    def _temp(self, c):
+        if c is None:
+            return "unknown"
+        return f"{c * 9 / 5 + 32:.0f}°F" if self.settings["units"] == "us" else f"{c:.0f}°C"
 
     def app_problem(self, active, message):
         """Returns an alert tuple when the app has been unable to reach Lucid for a while."""

@@ -62,7 +62,11 @@ ALERTS = [
     ("alarm", "The alarm or Sentry is triggered", True),
     ("occupant", "The car detects someone left inside", True),
     ("update", "A software update is ready or installed", True),
-    ("fault", "The car reports a battery or powertrain fault", True),
+    ("fault", "The car reports a battery or powertrain fault or message", True),
+    ("battery_warning", "The car warns that the battery is critically low or about battery health", True),
+    ("keep_climate", "Keep Climate (pet or camp mode) switches off or is limited", True),
+    ("sentry_usb", "Sentry can't record: USB drive full or faulty", True),
+    ("lights", "Headlights or hazard lights are left on for {open_minutes} minutes while parked", True),
     ("home", "Car arrives at or leaves home", False),
     ("app", "This app can't reach Lucid", True),
 ]
