@@ -17,7 +17,7 @@ from .snapshot import car_info, snapshot
 from .tracker import Tracker
 from .web import make_app
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 
 class Context:

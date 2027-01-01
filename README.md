@@ -15,8 +15,8 @@ It is **read-only**: it never unlocks, wakes, opens or changes anything on the c
 
 | Page | What's on it |
 |---|---|
-| **Car** | Everything the car reports: Status cards with plain labels and units, a searchable list of every field (including ones python-lucidmotors doesn't name yet), and the raw reply of each call as JSON, with a switch to hide personal details |
-| **Overview** | A 3D model of your car in its paint, trim, wheels, interior and seat layout, showing open doors, windows, frunk and liftgate, the charge cable, lights, folded mirrors, heated or cooled seats and ride height. Drag to turn it, tap a part for details. Battery and range, the range at your real driving, range held back by the cold, your efficiency, live battery power, locks, doors and windows, Sentry (and why it's paused), Keep Climate, lights left on, a map of where the car is, tire pressures, recent alerts |
+| **Car** | Everything the car reports: Status cards with plain labels and units; a 3D view of a generic car in your paint, trim, wheels, interior and seat layout, showing open doors, windows, frunk and liftgate, the charge cable, lights, folded mirrors, heated or cooled seats and ride height (drag to turn it, tap a part for details); a searchable list of every field (including ones python-lucidmotors doesn't name yet), and the raw reply of each call as JSON, with a switch to hide personal details |
+| **Overview** | Battery and range, the range at your real driving, range held back by the cold, your efficiency, live battery power, locks, doors and windows, Sentry (and why it's paused), Keep Climate, lights left on, a map of where the car is, tire pressures, recent alerts |
 | **Trips** | Every drive is recorded automatically, with a map, speed and power charts, energy used, efficiency and cost. A wrong trip can be deleted |
 | **Charging** | Every session, with energy added, power curve, cost, home versus public, and your charging accounts |
 | **Health & trends** | Battery health, efficiency by day and month, tire pressures over 30 days, software updates and release notes |
@@ -304,5 +304,5 @@ measured at the charge port, so it includes charging losses.
 what the 3D car uses. `tools/vendor-three.sh` rebuilds it: change the version in the import line of
 `app/static/car3d.js` and run the script. Leaflet and the fonts load from their CDNs.
 
-The 3D car is a generic, stylised shape coloured from your car's settings. It is not a copy of Lucid's design,
+The 3D car is a generic shape of its own, coloured and laid out from your car's settings. It is not a copy of Lucid's design,
 and the colours are approximate.
